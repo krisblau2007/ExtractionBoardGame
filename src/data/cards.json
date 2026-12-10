@@ -1,0 +1,23 @@
+[
+  { "id": "rivet-lance", "name": "Rivet Lance", "initiative": 30,
+    "attack": { "amount": 3, "range": 1 },
+    "move": { "amount": 3 } },
+  { "id": "arc-crossbow", "name": "Arc Crossbow", "initiative": 45,
+    "attack": { "amount": 2, "range": 4 },
+    "move": { "amount": 2 } },
+  { "id": "bulwark-surge", "name": "Bulwark Surge", "initiative": 12,
+    "attack": { "amount": 3, "range": 1, "shield": 1 },
+    "move": { "amount": 2 } },
+  { "id": "thruster-leap", "name": "Thruster Leap", "initiative": 24,
+    "attack": { "amount": 2, "range": 1 },
+    "move": { "amount": 4, "jump": true } },
+  { "id": "overcharged-maul", "name": "Overcharged Maul", "initiative": 70,
+    "attack": { "amount": 5, "range": 1, "lost": true },
+    "move": { "amount": 3 } },
+  { "id": "emergency-seal", "name": "Emergency Seal", "initiative": 60,
+    "attack": { "amount": 3, "range": 1 },
+    "move": { "amount": 2, "heal": 4, "lost": true } },
+  { "id": "sweeping-glaive", "name": "Sweeping Glaive", "initiative": 55,
+    "attack": { "amount": 2, "range": 1, "all": true },
+    "move": { "amount": 3 } }
+]

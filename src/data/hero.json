@@ -1,0 +1,8 @@
+{
+  "name": "Reclaimer",
+  "hp": 12,
+  "basicAttack": 2,
+  "basicMove": 2,
+  "longRestHeal": 2,
+  "deck": ["rivet-lance", "arc-crossbow", "bulwark-surge", "thruster-leap", "overcharged-maul", "emergency-seal", "sweeping-glaive"]
+}

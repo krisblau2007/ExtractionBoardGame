@@ -1,0 +1,9 @@
+{
+  "trapDamage": 3,
+  "difficultCost": 2,
+  "coinsPerKill": 1,
+  "coinsPerCache": 5,
+  "xpPerKill": 2,
+  "failedRunXpShare": 0.5,
+  "modifierDeck": { "0": 6, "+1": 5, "-1": 5, "+2": 1, "-2": 1, "x2": 1, "miss": 1 }
+}

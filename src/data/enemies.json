@@ -1,0 +1,18 @@
+[
+  { "id": "husk", "name": "Rust Husk", "hp": 4, "move": 2, "attack": 2, "range": 1,
+    "actions": [
+      { "name": "Shamble", "initiative": 50, "move": 0, "attack": 0 },
+      { "name": "Shamble", "initiative": 50, "move": 0, "attack": 0 },
+      { "name": "Lurch", "initiative": 20, "move": 1, "attack": -1 },
+      { "name": "Grind", "initiative": 75, "move": -1, "attack": 1 },
+      { "name": "Seize up", "initiative": 90, "move": 0, "attack": null }
+    ] },
+  { "id": "arbalist", "name": "Ash Arbalist", "hp": 3, "move": 2, "attack": 2, "range": 3,
+    "actions": [
+      { "name": "Loose", "initiative": 40, "move": 0, "attack": 0 },
+      { "name": "Loose", "initiative": 40, "move": 0, "attack": 0 },
+      { "name": "Snap shot", "initiative": 18, "move": -1, "attack": -1 },
+      { "name": "Heavy bolt", "initiative": 80, "move": -1, "attack": 1 },
+      { "name": "Reload", "initiative": 65, "move": 1, "attack": null }
+    ] }
+]
