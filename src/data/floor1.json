@@ -1,7 +1,7 @@
 {
   "name": "The Sunken Gatehouse",
   "legend": {
-    "S": "start", "E": "extraction", "D": "door", "#": "obstacle", "~": "difficult",
+    "S": "start", "E": "stairs", "D": "door", "#": "obstacle", "~": "difficult",
     "^": "trap", "$": "cache", ".": "floor", " ": "wall", "h": "husk", "a": "arbalist"
   },
   "rows": [

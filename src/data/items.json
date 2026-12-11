@@ -1,0 +1,6 @@
+[
+  { "id": "honed-edge", "name": "Honed Edge", "text": "Your attacks deal 1 more.", "price": 10, "attack": 1 },
+  { "id": "plated-vest", "name": "Plated Vest", "text": "You have 3 more health.", "price": 8, "maxHp": 3 },
+  { "id": "servo-greaves", "name": "Servo Greaves", "text": "Your moves go 1 hex further.", "price": 6, "move": 1 },
+  { "id": "field-kit", "name": "Field Kit", "text": "Long rests heal 2 more.", "price": 5, "restHeal": 2 }
+]

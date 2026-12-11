@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { canSee, heroReach, inReach } from '../src/engine/board';
-import { FLOOR, HERO, MODIFIERS } from '../src/engine/data';
-import { apply, canExtract, keptXp, modified, newRun } from '../src/engine/game';
-import { distance, key, neighbors, parseKey, round, type Hex } from '../src/engine/hex';
-import type { Action, GameState, Unit } from '../src/engine/types';
+import { CARDS, FLOORS, FREE_MOVE, HERO, ITEMS, MODIFIERS, REWARDS } from '../src/engine/data';
+import { apply, attackHalf, canExtract, effectTotal, keptXp, menderPrice, modified, moveHalf, newRun, turnOrder } from '../src/engine/game';
+import { distance, key, neighbors, parseKey, round, same, type Hex } from '../src/engine/hex';
+import type { Action, GameState, ObjectKind, Unit } from '../src/engine/types';
 import { playRun } from './bot';
 
 /** An open, empty 11-by-11 board with the hero in the middle. */
@@ -18,8 +18,13 @@ function arena(edit: (s: GameState) => void = () => {}): GameState {
   edit(s);
   return s;
 }
-const foe = (type: string, at: Hex, hp = 50): Unit => ({ id: `${type}@${key(at)}`, type, at, hp, maxHp: hp });
-const run = (s: GameState, ...actions: Action[]) => actions.reduce(apply, s);
+const foe = (type: string, at: Hex, hp = 50): Unit => ({ id: `${type}@${key(at)}`, type, at, hp, maxHp: hp, effects: [] });
+/** Applies actions, taking every hit in full. */
+const run = (s: GameState, ...actions: Action[]) => actions.reduce((t, a) => {
+  let u = apply(t, a);
+  while (u.phase === 'defend') u = apply(u, { type: 'defend', lose: [] });
+  return u;
+}, s);
 /** Action indexes in enemies.json. */
 const HUSK = { shamble: 0, lurch: 2, seize: 4 };
 const rig = (s: GameState, husk: number) => { s.enemyDecks = { husk: [0, husk], arbalist: [0, 0] }; };
@@ -34,7 +39,7 @@ describe('hexes', () => {
 
 describe('floor map', () => {
   it('is rectangular and starts with only the first room revealed', () => {
-    expect(new Set(FLOOR.rows.map((r) => r.length)).size).toBe(1);
+    for (const f of FLOORS) expect(new Set(f.rows.map((r) => r.length)).size, f.name).toBe(1);
     const s = newRun(1);
     expect(s.enemies).toHaveLength(1);
     expect(s.hidden).toHaveLength(5);
@@ -43,7 +48,199 @@ describe('floor map', () => {
   });
 });
 
+describe('floors', () => {
+  /** On the stairs of floor 1, with a card in play. */
+  const onStairs = () => {
+    const s = newRun(1);
+    s.enemies = [];
+    const [k] = Object.entries(s.tiles).find(([, t]) => t.kind === 'stairs')!;
+    s.tiles[k].revealed = true;
+    s.hero.at = parseKey(k);
+    s.hero.hp = 7;
+    s.coins = 4;
+    s.discard = ['arc-crossbow', 'bulwark-surge'];
+    s.hand = ['rivet-lance', 'thruster-leap'];
+    return apply(s, { type: 'playCard', card: 'rivet-lance' });
+  };
+
+  it('only allow extraction on the last floor', () => {
+    FLOORS.forEach((f, i) => {
+      const last = i === FLOORS.length - 1;
+      expect(Object.values(f.legend).includes('extraction'), f.name).toBe(last);
+      expect(Object.values(f.legend).includes('stairs'), f.name).toBe(!last);
+    });
+    expect(() => apply(onStairs(), { type: 'extract' })).toThrow();
+  });
+
+  it('carry health, cards and coins down, into a prep room', () => {
+    const s = apply(onStairs(), { type: 'descend' });
+    expect([s.phase, s.floor, s.prep, s.hero.hp, s.coins]).toEqual(['choose', 1, true, 7, 4]);
+    expect([s.hand, s.discard]).toEqual([['thruster-leap'], ['arc-crossbow', 'bulwark-surge', 'rivet-lance']]);
+    expect(s.enemies).toEqual([]);
+    const shown = Object.values(s.tiles).filter((t) => t.revealed);
+    expect(shown.filter((t) => t.kind === 'door')).toHaveLength(1);
+    expect(shown).toHaveLength(26);
+  });
+
+  it('let the hero rest unharmed in the prep room', () => {
+    const s = run(onStairs(), { type: 'descend' }, { type: 'longRest', lose: 'arc-crossbow' });
+    expect([s.phase, s.prep, s.hero.hp]).toEqual(['choose', true, 7 + HERO.longRestHeal]);
+  });
+});
+
+describe('prep rooms', () => {
+  /** Just arrived on floor 2, with one kind of reward. */
+  const arrive = (kind: ObjectKind = 'chest', edit: (s: GameState) => void = () => {}) => {
+    const s = newRun(1);
+    s.enemies = [];
+    const stairs = Object.keys(s.tiles).find((k) => s.tiles[k].kind === 'stairs')!;
+    s.tiles[stairs].revealed = true;
+    s.hero.at = parseKey(stairs);
+    const t = run(s, { type: 'playCard', card: 'rivet-lance' }, { type: 'descend' });
+    const reward = Object.values(t.objects).find((o) => o.kind !== 'mender')!;
+    reward.kind = kind;
+    reward.stock = kind === 'shop' ? [{ item: 'honed-edge', sold: false }, { item: 'plated-vest', sold: false }] : undefined;
+    edit(t);
+    return t;
+  };
+  const where = (s: GameState, kind: ObjectKind) => parseKey(Object.keys(s.objects).find((k) => s.objects[k].kind === kind)!);
+  /** The same state with the hero standing next to an object. */
+  const beside = (s: GameState, kind: ObjectKind) => {
+    s.hero.at = neighbors(where(s, kind)).find((n) => s.tiles[key(n)]?.kind === 'floor')!;
+    return s;
+  };
+  const doorOf = (s: GameState) => parseKey(Object.keys(s.tiles).find((k) => s.tiles[k].revealed && s.tiles[k].kind === 'door')!);
+  const play: Action = { type: 'playCard', card: FREE_MOVE };
+
+  it('have a mender and a reward that varies by run', () => {
+    const kinds = new Set<string>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = newRun(seed);
+      const stairs = Object.keys(s.tiles).find((k) => s.tiles[k].kind === 'stairs')!;
+      s.enemies = []; s.tiles[stairs].revealed = true; s.hero.at = parseKey(stairs);
+      const here = Object.values(run(s, { type: 'playCard', card: 'rivet-lance' }, { type: 'descend' }).objects).map((o) => o.kind);
+      expect(here).toHaveLength(2);
+      expect(here).toContain('mender');
+      here.forEach((k) => kinds.add(k));
+    }
+    expect([...kinds].sort()).toEqual(['chest', 'mender', 'shop', 'shrine']);
+  });
+
+  it('allow the free move every turn without touching the piles', () => {
+    let s = arrive();
+    const piles = (t: GameState) => [t.hand, t.discard, t.lost];
+    const before = piles(s);
+    for (let i = 0; i < 5; i++) {
+      s = run(s, play);
+      expect(() => apply(s, { type: 'attack', basic: true, target: null })).toThrow('no attack');
+      s = run(s, { type: 'endTurn' });
+      expect(piles(s)).toEqual(before);
+    }
+  });
+
+  it('count down effects during free moves', () => {
+    let s = arrive('chest', (a) => { a.hero.effects = [{ kind: 'exposed', amount: 1, turns: 1 }]; });
+    s = run(s, play, { type: 'endTurn' });
+    expect(s.hero.effects).toEqual([]);
+  });
+
+  it('vanish when the hero steps on the door, along with the free move', () => {
+    const s = arrive('chest', (a) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
+    const old = Object.keys(s.tiles).filter((k) => s.tiles[k].revealed && k !== key(doorOf(s)));
+    const t = run(s, play, { type: 'move', basic: false, to: doorOf(s) });
+    expect([t.prep, t.objects, t.moving]).toEqual([false, {}, { left: 3, jump: false }]);
+    for (const k of old) expect(t.tiles[k]).toBeUndefined();
+    expect(t.enemies.length).toBeGreaterThan(0);
+    const u = run(t, { type: 'endTurn' });
+    expect([...u.hand, ...u.discard, ...u.lost]).not.toContain(FREE_MOVE);
+    expect(() => apply(u, play)).toThrow();
+  });
+
+  it('never fail the run for lack of cards until the hero leaves', () => {
+    const s = arrive('chest', (a) => { a.lost = [...HERO.deck]; a.hand = []; a.discard = []; a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
+    expect(run(s, play, { type: 'endTurn' }).phase).toBe('choose');
+    const out = run(s, play, { type: 'move', basic: false, to: doorOf(s) }, { type: 'endTurn' });
+    expect(out.phase).toBe('failed');
+  });
+
+  it('have objects that block movement and are used from an adjacent hex', () => {
+    const s = arrive('chest', (a) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
+    expect(() => apply(s, { type: 'openChest' })).toThrow('Move next to it');
+    const t = apply(beside(s, 'chest'), play);
+    expect(heroReach(t, 4, true).has(key(where(t, 'chest')))).toBe(false);
+    expect(Object.values(apply(t, { type: 'openChest' }).objects).find((o) => o.kind === 'chest')!.used).toBe(true);
+  });
+
+  it('have a chest that opens once and holds coins, an item or a card', () => {
+    const found = new Set<string>();
+    for (let seed = 1; seed <= 40; seed++) {
+      const s = beside(arrive('chest', (a) => { a.rng = seed * 7919; }), 'chest');
+      const t = apply(s, { type: 'openChest' });
+      const { loot } = Object.values(t.objects).find((o) => o.kind === 'chest')!;
+      found.add(loot!.kind);
+      if (loot!.kind === 'coins') expect(t.coins).toBe(s.coins + loot!.amount);
+      if (loot!.kind === 'item') expect(t.items).toEqual([loot!.id]);
+      if (loot!.kind === 'card') expect(t.hand).toContain(loot!.id);
+      expect(() => apply(t, { type: 'openChest' })).toThrow();
+    }
+    expect([...found].sort()).toEqual(['card', 'coins', 'item']);
+  });
+
+  it('have a shop that sells each item once', () => {
+    const s = beside(arrive('shop', (a) => { a.coins = ITEMS['honed-edge'].price; }), 'shop');
+    const t = apply(s, { type: 'buyItem', item: 'honed-edge' });
+    expect([t.coins, t.items]).toEqual([0, ['honed-edge']]);
+    expect(() => apply(t, { type: 'buyItem', item: 'honed-edge' })).toThrow();
+    expect(() => apply(t, { type: 'buyItem', item: 'plated-vest' })).toThrow('afford');
+    expect(() => apply(s, { type: 'buyItem', item: 'field-kit' })).toThrow('not for sale');
+  });
+
+  it('have a shrine that heals and restores a chosen lost card, once', () => {
+    const s = beside(arrive('shrine', (a) => { a.hero.hp = 2; a.hand = a.hand.filter((c) => c !== 'arc-crossbow'); a.lost = ['arc-crossbow']; }), 'shrine');
+    expect(() => apply(s, { type: 'useShrine', recover: null })).toThrow();
+    const t = apply(s, { type: 'useShrine', recover: 'arc-crossbow' });
+    expect([t.hero.hp, t.lost]).toEqual([2 + REWARDS.shrine.heal, []]);
+    expect(t.hand).toContain('arc-crossbow');
+    expect(() => apply(t, { type: 'useShrine', recover: null })).toThrow();
+  });
+
+  it('have a mender whose prices rise with every purchase', () => {
+    const { heal, healPrice, cardPrice, priceStep } = REWARDS.mender;
+    const s = beside(arrive('chest', (a) => { a.coins = 30; a.hero.hp = 1; a.hand = a.hand.filter((c) => c !== 'arc-crossbow'); a.lost = ['arc-crossbow']; }), 'mender');
+    let t = apply(s, { type: 'buyHealing' });
+    expect([t.hero.hp, t.coins]).toEqual([1 + heal, 30 - healPrice]);
+    t = apply(t, { type: 'buyCard', card: 'arc-crossbow' });
+    expect([t.lost, t.coins]).toEqual([[], 30 - healPrice - cardPrice - priceStep]);
+    expect(menderPrice(t, 'heal')).toBe(healPrice + 2 * priceStep);
+    t.hero.hp = t.hero.maxHp;
+    expect(() => apply(t, { type: 'buyHealing' })).toThrow('full health');
+    t.hero.hp = 1; t.coins = 0;
+    expect(() => apply(t, { type: 'buyHealing' })).toThrow('afford');
+  });
+});
+
+describe('items', () => {
+  it('add to attacks, moves, health and long rests', () => {
+    let s = arena((a) => {
+      a.items = ['honed-edge', 'servo-greaves', 'field-kit'];
+      a.hero.hp = 5; a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow'];
+    });
+    s = run(s, { type: 'longRest', lose: 'arc-crossbow' });
+    expect(s.hero.hp).toBe(5 + HERO.longRestHeal + 2);
+    s = run(s, { type: 'playCard', card: 'rivet-lance' });
+    expect([attackHalf(s, false).amount, attackHalf(s, true).amount, moveHalf(s, false).amount]).toEqual([4, 3, 4]);
+    expect(CARDS['rivet-lance'].attack!.amount).toBe(3);
+  });
+});
+
 describe('cards', () => {
+  it('never repeats a basic attack or move', () => {
+    for (const c of Object.values(CARDS)) {
+      expect(c.attack, c.name).not.toEqual({ amount: HERO.basicAttack, range: 1 });
+      expect(c.move, c.name).not.toEqual({ amount: HERO.basicMove });
+    }
+  });
+
   it('plays one card, uses both halves in either order, then discards it', () => {
     for (const flip of [false, true]) {
       const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; });
@@ -59,7 +256,7 @@ describe('cards', () => {
 
   it('loses a card only if its lost half is used', () => {
     const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; });
-    const t = apply(s, { type: 'playCard', card: 'overcharged-maul' });
+    const t = run(s, { type: 'playCard', card: 'overcharged-maul' });
     const full = run(t, { type: 'attack', basic: false, target: 'husk@1,0' }, { type: 'endTurn' });
     const basic = run(t, { type: 'attack', basic: true, target: 'husk@1,0' }, { type: 'endTurn' });
     expect(full.lost).toEqual(['overcharged-maul']);
@@ -109,7 +306,7 @@ describe('combat', () => {
 
   it('hits every adjacent enemy with an area attack, and dead enemies drop a coin', () => {
     const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 }, 2), foe('husk', { q: -1, r: 0 }, 2), foe('husk', { q: 3, r: 0 }, 2)]; });
-    const t = apply(s, { type: 'playCard', card: 'sweeping-glaive' });
+    const t = run(s, { type: 'playCard', card: 'sweeping-glaive' });
     t.enemies[0].at = { q: 1, r: 0 }; t.enemies[1].at = { q: -1, r: 0 }; t.enemies[2].at = { q: 3, r: 0 };
     rigMods(t);
     const u = apply(t, { type: 'attack', basic: false, target: t.enemies[0].id });
@@ -120,22 +317,164 @@ describe('combat', () => {
   it('acts in initiative order, with the player first on ties', () => {
     const go = (husk: number, card: string) => {
       const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, husk); rigMods(a); });
-      return apply(s, { type: 'playCard', card });
+      return run(s, { type: 'playCard', card });
     };
     expect(go(HUSK.lurch, 'rivet-lance').hero.hp).toBe(HERO.hp - 1); // 20 before 30
     expect(go(HUSK.shamble, 'rivet-lance').hero.hp).toBe(HERO.hp); // 50 after 30
   });
 
-  it('reduces damage with shield until the round ends', () => {
+  it('reduces damage with shield', () => {
     const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.shamble); rigMods(a); });
     const t = run(s, { type: 'playCard', card: 'bulwark-surge' }, { type: 'attack', basic: false, target: null }, { type: 'endTurn' });
     expect(t.hero.hp).toBe(HERO.hp - 1);
-    expect(t.heroShield).toBe(0);
+  });
+
+  it('adds damage while exposed, except to misses', () => {
+    const go = (mod: '0' | 'miss') => {
+      const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.shamble); rigMods(a); a.enemyMods.draw = Array(20).fill(mod); });
+      return run(s, { type: 'playCard', card: 'thruster-leap' }, { type: 'attack', basic: false, target: 'husk@1,0' }, { type: 'endTurn' });
+    };
+    expect(go('0').hero.hp).toBe(HERO.hp - 3);
+    expect(go('miss').hero.hp).toBe(HERO.hp);
+  });
+
+  it('lists the turn order, hidden until a card is played', () => {
+    const s = arena((a) => { a.enemies = [foe('husk', { q: 5, r: 0 })]; rig(a, HUSK.lurch); });
+    expect(turnOrder(s).map((t) => t.initiative)).toEqual([null, null]);
+    const t = apply(s, { type: 'playCard', card: 'rivet-lance' });
+    expect(turnOrder(t).map((o) => [o.who, o.initiative])).toEqual([['husk', 20], ['hero', 30]]);
   });
 
   it('keeps enemies that cannot attack this round from attacking', () => {
     const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.seize); });
     expect(run(s, { type: 'playCard', card: 'rivet-lance' }, { type: 'endTurn' }).hero.hp).toBe(HERO.hp);
+  });
+});
+
+describe('buffs and debuffs', () => {
+  /** A husk next to the hero that shambles (initiative 50, attack 2) every round. */
+  const fight = () => arena((a) => {
+    a.enemies = [foe('husk', { q: 1, r: 0 })];
+    a.enemyDecks = { husk: Array(9).fill(HUSK.shamble), arbalist: Array(9).fill(0) };
+    rigMods(a);
+  });
+  const bulwark: Action[] = [
+    { type: 'playCard', card: 'bulwark-surge' },
+    { type: 'attack', basic: false, target: null },
+    { type: 'move', basic: false, to: { q: 0, r: 0 } },
+  ];
+
+  it('adds two shields together, removing 2 damage', () => {
+    const s = run(fight(), ...bulwark);
+    expect(effectTotal(s.hero, 'shield')).toBe(2);
+    expect(run(s, { type: 'endTurn' }).hero.hp).toBe(HERO.hp);
+    s.enemyMods.draw = Array(20).fill('+1');
+    expect(run(s, { type: 'endTurn' }).hero.hp).toBe(HERO.hp - 1);
+  });
+
+  it('last until the end of the next turn, before slower enemies act', () => {
+    let s = run(fight(), ...bulwark, { type: 'endTurn' });
+    expect([s.round, effectTotal(s.hero, 'shield')]).toEqual([2, 2]);
+    s = run(s, { type: 'playCard', card: 'rivet-lance' });
+    expect(effectTotal(s.hero, 'shield')).toBe(2);
+    s = run(s, { type: 'endTurn' });
+    expect([effectTotal(s.hero, 'shield'), s.hero.hp]).toEqual([0, HERO.hp - 2]);
+  });
+
+  it('still apply to faster enemies on the next turn', () => {
+    let s = run(fight(), ...bulwark, { type: 'endTurn' });
+    s = run(s, { type: 'playCard', card: 'emergency-seal' }); // 60, so the husk goes first
+    expect(s.hero.hp).toBe(HERO.hp);
+  });
+
+  it('let shield and exposed offset each other, each on its own timer', () => {
+    let s = run(fight(), { type: 'playCard', card: 'thruster-leap' }, { type: 'attack', basic: false, target: 'husk@1,0' }, { type: 'endTurn' });
+    expect(s.hero.hp).toBe(HERO.hp - 3);
+    s = run(s, ...bulwark);
+    expect([effectTotal(s.hero, 'shield'), effectTotal(s.hero, 'exposed')]).toEqual([2, 1]);
+    s = run(s, { type: 'endTurn' });
+    expect([effectTotal(s.hero, 'shield'), effectTotal(s.hero, 'exposed'), s.hero.hp]).toEqual([2, 0, HERO.hp - 3]);
+  });
+
+  it('count a long rest as a turn', () => {
+    let s = run(fight(), ...bulwark, { type: 'endTurn' });
+    s.discard.push(s.hand.pop()!);
+    s = run(s, { type: 'longRest', lose: 'bulwark-surge' });
+    expect([s.hero.hp, effectTotal(s.hero, 'shield')]).toEqual([HERO.hp, 0]);
+  });
+
+  it('work on enemies too, until the end of their next turn', () => {
+    let s = fight();
+    s.enemies[0].effects = [{ kind: 'shield', amount: 1, turns: 1 }, { kind: 'shield', amount: 1, turns: 1 }];
+    s = run(s, { type: 'playCard', card: 'rivet-lance' }, { type: 'attack', basic: false, target: 'husk@1,0' });
+    expect(s.enemies[0].hp).toBe(49);
+    expect(run(s, { type: 'endTurn' }).enemies[0].effects).toEqual([]);
+  });
+
+  it('wear off an enemy whose attack was negated', () => {
+    let s = fight();
+    s.enemies[0].effects = [{ kind: 'exposed', amount: 1, turns: 1 }];
+    s = run(s, { type: 'playCard', card: 'rivet-lance' });
+    s = apply(apply(s, { type: 'endTurn' }), { type: 'defend', lose: ['arc-crossbow'] });
+    expect([s.hero.hp, s.enemies[0].effects]).toEqual([HERO.hp, []]);
+  });
+});
+
+describe('negating attacks', () => {
+  /** Two husks about to hit, at the moment the first attack lands. */
+  const attacked = (edit: (s: GameState) => void = () => {}) => {
+    const s = arena((a) => {
+      a.enemies = [foe('husk', { q: 1, r: 0 }), foe('husk', { q: -1, r: 0 })];
+      a.hand = ['rivet-lance', 'sweeping-glaive'];
+      a.discard = ['arc-crossbow', 'bulwark-surge', 'thruster-leap'];
+      rig(a, HUSK.shamble); rigMods(a); edit(a);
+    });
+    const t = apply(s, { type: 'playCard', card: 'rivet-lance' });
+    return apply(t, { type: 'endTurn' });
+  };
+
+  it('asks before damage is dealt, once per attack, then ends the round', () => {
+    let s = attacked();
+    expect([s.phase, s.hero.hp, s.incoming!.damage]).toEqual(['defend', HERO.hp, 2]);
+    s = apply(s, { type: 'defend', lose: ['sweeping-glaive'] });
+    expect([s.phase, s.hero.hp, s.lost]).toEqual(['defend', HERO.hp, ['sweeping-glaive']]);
+    s = apply(s, { type: 'defend', lose: ['arc-crossbow', 'rivet-lance'] });
+    expect([s.phase, s.hero.hp, s.round]).toEqual(['choose', HERO.hp, 2]);
+    expect(s.discard).toEqual(['bulwark-surge', 'thruster-leap']);
+    expect(s.lost).toHaveLength(3);
+  });
+
+  it('rejects any other payment', () => {
+    const s = attacked();
+    for (const lose of [['arc-crossbow'], ['arc-crossbow', 'arc-crossbow'], ['sweeping-glaive', 'arc-crossbow'], ['overcharged-maul']]) {
+      expect(() => apply(s, { type: 'defend', lose })).toThrow();
+    }
+    expect(apply(s, { type: 'defend', lose: [] }).hero.hp).toBe(HERO.hp - 2);
+  });
+
+  it('does not ask about misses, or when there are not enough cards', () => {
+    expect(attacked((a) => { a.enemyMods.draw = Array(20).fill('miss'); }).phase).toBe('choose');
+    const poor = attacked((a) => { a.hand = ['rivet-lance']; a.discard = []; });
+    expect(poor.hero.hp).toBe(HERO.hp - 4);
+  });
+
+  it('works for attacks before the hero acts', () => {
+    const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.lurch); rigMods(a); });
+    const t = apply(apply(s, { type: 'playCard', card: 'rivet-lance' }), { type: 'defend', lose: ['arc-crossbow'] });
+    expect([t.phase, t.active, t.hero.hp]).toEqual(['act', 'rivet-lance', HERO.hp]);
+  });
+
+  it('cannot spend the card already being lost to a long rest', () => {
+    const s = arena((a) => {
+      a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.shamble); rigMods(a);
+      a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow', 'bulwark-surge'];
+    });
+    const t = apply(s, { type: 'longRest', lose: 'rivet-lance' });
+    expect(() => apply(t, { type: 'defend', lose: ['rivet-lance', 'arc-crossbow'] })).toThrow();
+    // Spending the other two leaves nothing to play.
+    expect(apply(t, { type: 'defend', lose: ['arc-crossbow', 'bulwark-surge'] }).failReason).toBe('You ran out of cards.');
+    const u = apply(t, { type: 'defend', lose: [] });
+    expect([u.phase, u.hand, u.hero.hp]).toEqual(['choose', ['arc-crossbow', 'bulwark-surge'], HERO.hp]);
   });
 });
 
@@ -212,23 +551,28 @@ describe('whole runs', () => {
 
   it('stays consistent over 300 bot runs', () => {
     const tally: Record<string, number> = {};
-    let rounds = 0, hp = 0;
+    let rounds = 0, hp = 0, floor2 = 0, hp2 = 0, cards2 = 0;
     for (let seed = 1; seed <= 300; seed++) {
+      let floor = 0;
       const { s } = playRun(newRun(seed), (st) => {
+        if (st.floor !== floor) { floor = st.floor; hp2 += st.hero.hp; cards2 += st.hand.length + st.discard.length; }
         const cards = [...st.hand, ...st.discard, ...st.lost, ...(st.active ? [st.active] : [])];
-        expect(cards.sort()).toEqual([...HERO.deck].sort());
+        expect(new Set(cards).size).toBe(cards.length);
+        expect(cards).toEqual(expect.arrayContaining(HERO.deck));
         const spots = [st.hero, ...st.enemies].map((u) => key(u.at));
         expect(new Set(spots).size).toBe(spots.length);
         for (const u of st.enemies) {
-          expect(st.tiles[key(u.at)].kind).not.toBe('obstacle');
+          expect(['obstacle', 'object']).not.toContain(st.tiles[key(u.at)].kind);
+          expect(same(u.at, st.hero.at)).toBe(false);
           expect(inReach(st, u.at, u.at, 0)).toBe(true);
         }
       });
       const k = s.failReason ?? 'Extracted';
       tally[k] = (tally[k] ?? 0) + 1;
       rounds += s.round; hp += s.hero.hp;
+      if (s.floor === 1) floor2++;
     }
-    console.log(tally, 'average rounds', rounds / 300, 'hp', hp / 300);
+    console.log(tally, 'average rounds', rounds / 300, 'hp', hp / 300, 'reached floor 2', floor2, 'with hp', hp2 / floor2, 'cards', cards2 / floor2);
     expect(tally.Extracted).toBeGreaterThan(30);
   });
 });

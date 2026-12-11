@@ -4,5 +4,6 @@
   "basicAttack": 2,
   "basicMove": 2,
   "longRestHeal": 2,
+  "longRestInitiative": 99,
   "deck": ["rivet-lance", "arc-crossbow", "bulwark-surge", "thruster-leap", "overcharged-maul", "emergency-seal", "sweeping-glaive"]
 }

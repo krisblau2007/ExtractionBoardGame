@@ -48,7 +48,8 @@ export const inReach = (s: GameState, a: Hex, b: Hex, range: number) => distance
 
 export const heroTargets = (s: GameState, range: number): Unit[] => s.enemies.filter((e) => inReach(s, s.hero.at, e.at, range));
 
-const terrainCost = (kind: string) => (kind === 'obstacle' ? Infinity : kind === 'difficult' ? RULES.difficultCost : 1);
+const blocks = (kind: string) => kind === 'obstacle' || kind === 'object';
+const terrainCost = (kind: string) => (blocks(kind) ? Infinity : kind === 'difficult' ? RULES.difficultCost : 1);
 
 export interface Reach { path: Hex[]; cost: number; trap: boolean }
 
@@ -69,7 +70,7 @@ export function heroReach(s: GameState, left: number, jump: boolean): Map<string
     };
     for (const [k, step] of routes([s.hero.at], cost, expand, left)) {
       const t = s.tiles[k];
-      if (out.has(k) || same(step.at, s.hero.at) || enemyAt(s, step.at) || t.kind === 'obstacle') continue;
+      if (out.has(k) || same(step.at, s.hero.at) || enemyAt(s, step.at) || blocks(t.kind)) continue;
       if (t.kind === 'trap' && !allowTraps) continue;
       out.set(k, { path: pathOf(step), cost: step.cost, trap: allowTraps });
     }

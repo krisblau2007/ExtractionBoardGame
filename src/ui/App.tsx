@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Board, type Highlight } from '../board/Board';
 import { heroReach, heroTargets } from '../engine/board';
-import { CARDS, ENEMIES, FLOOR, HERO, RULES } from '../engine/data';
-import { apply, attackHalf, canExtract, canRest, keptXp, moveHalf, newRun } from '../engine/game';
+import { CARDS, ENEMIES, FLOORS, FREE_MOVE, ITEMS } from '../engine/data';
+import { apply, attackHalf, canDescend, canExtract, canRest, canUse, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, turnOrder } from '../engine/game';
 import { key, same, type Hex } from '../engine/hex';
-import type { Action, AttackHalf, Card, GameState, MoveHalf } from '../engine/types';
+import type { Action, GameState, PrepObject, Turn, Unit } from '../engine/types';
+import { CardFace } from './CardFace';
+import { ConfirmCard, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
 
 /** Which half of the played card the player is aiming. */
 type Mode = { half: 'attack' | 'move'; basic: boolean } | null;
@@ -17,8 +19,19 @@ export function App() {
   const [state, setState] = useState<GameState>(() => newRun(startSeed()));
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
+  /** Cards selected to negate an attack. */
+  const [picks, setPicks] = useState<string[]>([]);
   const [restPick, setRestPick] = useState(false);
   const [board, setBoard] = useState<Board | null>(null);
+  const [hovered, setHovered] = useState<Hex | null>(null);
+  /** Turn order while an action is animating, when `state` is still the one before it. */
+  const [live, setLive] = useState<{ order: Turn[]; current: string | null } | null>(null);
+  /** The hex of the prep room object whose window is open. */
+  const [using, setUsing] = useState<string | null>(null);
+  /** The card waiting for the player to confirm playing it. */
+  const [confirming, setConfirming] = useState<string | null>(null);
+  const [settings, setSettings] = useSettings();
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const host = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -35,15 +48,39 @@ export function App() {
 
   async function act(action: Action) {
     if (busy || !board) return;
-    const next = apply(state, action);
+    let next = apply(state, action);
     setBusy(true);
     setRestPick(false);
     board.highlight(new Map());
-    await board.play(next.events, next);
+    await board.play(next.events, next, (e) => {
+      if (e.t === 'order') setLive({ order: e.order, current: null });
+      if (e.t === 'turn') setLive((l) => ({ order: l?.order ?? turnOrder(state), current: e.who }));
+    });
+    // A finished free move leaves nothing else to do, so the turn ends by itself.
+    if (next.prep && next.active === FREE_MOVE && next.usedMove && !next.moving) {
+      next = apply(next, { type: 'endTurn' });
+      await board.play(next.events, next, () => {});
+    }
     setState(next);
-    // Keep aiming a half-spent move so it can be continued.
-    setMode(next.phase === 'act' && next.moving ? { half: 'move', basic: false } : null);
+    setLive(null);
+    setPicks([]);
+    // The camera moves when the map changes, which would leave a tooltip behind.
+    if (next.floor !== state.floor || next.events.some((e) => e.t === 'reveal')) setHovered(null);
+    // Keep aiming a half-spent move so it can be continued. A free move has nothing else to aim.
+    setMode(next.phase === 'act' && (next.moving || (next.active === FREE_MOVE && !next.usedMove)) ? { half: 'move', basic: false } : null);
     setBusy(false);
+  }
+
+  function choose(id: string) {
+    if (state.prep && id !== FREE_MOVE && settings.confirmPrep) setConfirming(id);
+    else void act({ type: 'playCard', card: id });
+  }
+
+  async function use(k: string) {
+    if (busy) return;
+    const object = state.objects[k];
+    if (object.kind === 'chest' && !object.used) await act({ type: 'openChest' });
+    setUsing(k);
   }
 
   function restart() {
@@ -68,10 +105,16 @@ export function App() {
     return m;
   }, [state, aiming, busy]);
 
-  useEffect(() => { board?.highlight(marks); }, [board, marks]);
+  const usable = useMemo(() => (busy ? [] : Object.keys(state.objects).filter((k) => canUse(state, k))), [state, busy]);
+
+  useEffect(() => {
+    board?.highlight(new Map([...marks, ...usable.map((k) => [k, 'use'] as const)]));
+  }, [board, marks, usable]);
 
   if (board) {
+    board.onHover = setHovered;
     board.onHex = (h: Hex) => {
+      if (usable.includes(key(h))) return void use(key(h));
       if (!aiming || !marks.has(key(h))) return;
       if (aiming.half === 'move') void act({ type: 'move', basic: aiming.basic, to: h });
       else {
@@ -79,28 +122,37 @@ export function App() {
         if (target) void act({ type: 'attack', basic: aiming.basic, target: target.id });
       }
     };
-    if (import.meta.env.DEV) Object.assign(window, { game: { state, board, marks, busy } });
+    if (import.meta.env.DEV) Object.assign(window, { game: { state, board, marks, usable, busy } });
   }
 
   const aimedHalf = aiming && !state.moving ? (aiming.half === 'attack' ? attackHalf(state, aiming.basic) : moveHalf(state, aiming.basic)) : null;
   const hasEffect = !!(aimedHalf?.heal || aimedHalf?.shield);
+  const { order, current } = live ?? { order: turnOrder(state), current: state.acting };
+  const tipUnit = !busy && hovered && [state.hero, ...state.enemies].find((u) => same(u.at, hovered));
+  const tipObject = !busy && hovered && state.objects[key(hovered)];
   const won = state.phase === 'extracted';
 
   return (
     <div className="game">
       <header>
-        <h1>{FLOOR.name}</h1>
+        <h1>Floor {state.floor + 1}: {FLOORS[state.floor].name}</h1>
         <Stat label="Round" value={state.round} />
         <Stat label="Health" value={`${state.hero.hp}/${state.hero.maxHp}`} />
-        {state.heroShield > 0 && <Stat label="Shield" value={state.heroShield} />}
         <Stat label="Coins" value={state.coins} />
         <Stat label="XP" value={state.xp} />
+        <button onClick={() => setSettingsOpen(true)}>Settings</button>
       </header>
 
       <div className="board" ref={host} />
 
       <aside>
-        <Enemies state={state} />
+        <TurnOrder order={order} current={current} round={state.round} />
+        {state.items.length > 0 && (
+          <section>
+            <h2>Items</h2>
+            <ul className="items">{state.items.map((i) => <li key={i}><strong>{ITEMS[i].name}</strong><span>{ITEMS[i].text}</span></li>)}</ul>
+          </section>
+        )}
         <Log lines={state.log} />
       </aside>
 
@@ -108,21 +160,62 @@ export function App() {
         {state.phase === 'choose' && (
           <>
             <div className="bar">
-              <p>{restPick ? 'Long rest: choose a discarded card to lose.' : state.hand.length ? 'Choose a card to play.' : 'Your hand is empty. Rest to recover your discarded cards.'}</p>
+              <p>{restPick ? 'Long rest: choose a discarded card to lose.' : state.prep ? 'Prep room: move freely and use what you find. Once you step on the door, you cannot come back.' : state.hand.length ? 'Choose a card to play.' : 'Your hand is empty. Rest to recover your discarded cards.'}</p>
+              {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {restPick
                 ? <button onClick={() => setRestPick(false)}>Cancel</button>
                 : canRest(state) && (
                   <>
                     <button disabled={busy} title="Recover your discarded cards, but lose one at random. Does not use your turn." onClick={() => act({ type: 'shortRest' })}>Short rest</button>
-                    <button disabled={busy} title={`Enemies act, then you heal ${HERO.longRestHeal}, recover your discarded cards, and lose one you choose.`} onClick={() => setRestPick(true)}>Long rest</button>
+                    <button disabled={busy} title={`Enemies act, then you heal ${longRestHeal(state)}, recover your discarded cards, and lose one you choose.`} onClick={() => setRestPick(true)}>Long rest</button>
                   </>
                 )}
             </div>
             <div className="hand">
-              {(restPick ? state.discard : state.hand).map((id) => (
-                <button key={id} className="card" disabled={busy} onClick={() => act(restPick ? { type: 'longRest', lose: id } : { type: 'playCard', card: id })}>
-                  <CardFace card={CARDS[id]} />
+              {state.prep && !restPick && (
+                <button className="card free" disabled={busy} onClick={() => choose(FREE_MOVE)}>
+                  <CardFace card={CARDS[FREE_MOVE]} state={state} />
                 </button>
+              )}
+              {(restPick ? state.discard : state.hand).map((id) => (
+                <button key={id} className="card" disabled={busy} onClick={() => (restPick ? act({ type: 'longRest', lose: id }) : choose(id))}>
+                  <CardFace card={CARDS[id]} state={state} />
+                </button>
+              ))}
+            </div>
+          </>
+        )}
+
+        {state.phase === 'defend' && state.incoming && (
+          <>
+            <div className="bar">
+              <p>
+                <strong className="danger">{ENEMIES[state.enemies.find((e) => e.id === state.incoming!.from)!.type].name} hits you for {state.incoming.damage}{state.incoming.damage >= state.hero.hp ? ', which will kill you' : ''}.</strong>{' '}
+                Lose 1 card from your hand or 2 discarded cards to negate it.
+              </p>
+              <button disabled={busy || !negates(state, picks)} onClick={() => act({ type: 'defend', lose: picks })}>Lose {picks.length > 1 ? 'cards' : 'card'} and negate</button>
+              <button className="danger" disabled={busy} onClick={() => act({ type: 'defend', lose: [] })}>Take {state.incoming.damage} damage</button>
+            </div>
+            <div className="hand">
+              {[
+                { name: 'Hand: lose 1', ids: state.hand, pick: (id: string) => (picks.includes(id) ? [] : [id]) },
+                {
+                  name: 'Discarded: lose 2',
+                  ids: state.discard.length >= 2 ? state.discard : [],
+                  pick: (id: string) => {
+                    const kept = picks.filter((c) => state.discard.includes(c));
+                    return kept.includes(id) ? kept.filter((c) => c !== id) : [...kept.slice(-1), id];
+                  },
+                },
+              ].filter((g) => g.ids.length).map((g) => (
+                <div className="group" role="group" aria-label={g.name} key={g.name}>
+                  <h3>{g.name}</h3>
+                  {g.ids.map((id) => (
+                    <button key={id} className={`card ${picks.includes(id) ? 'picked' : ''}`} aria-pressed={picks.includes(id)} disabled={busy} onClick={() => setPicks(g.pick(id))}>
+                      <CardFace card={CARDS[id]} state={state} />
+                    </button>
+                  ))}
+                </div>
               ))}
             </div>
           </>
@@ -132,26 +225,29 @@ export function App() {
           <>
             <div className="bar">
               <p>{hint(state, aiming, marks.size)}</p>
+              {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {hasEffect && (
                 <button disabled={busy} onClick={() => act(aiming!.half === 'attack' ? { type: 'attack', basic: false, target: null } : { type: 'move', basic: false, to: state.hero.at })}>
-                  {aiming!.half === 'attack' ? `Gain Shield ${aimedHalf!.shield} without attacking` : `Heal ${aimedHalf!.heal} without moving`}
+                  {aimedHalf!.shield ? `Gain Shield ${aimedHalf!.shield}` : `Heal ${aimedHalf!.heal}`} without {aiming!.half === 'attack' ? 'attacking' : 'moving'}
                 </button>
               )}
+              {canDescend(state) && <button className="exit" disabled={busy} onClick={() => act({ type: 'descend' })}>Go down to floor {state.floor + 2}</button>}
               {canExtract(state) && <button className="exit" disabled={busy} onClick={() => act({ type: 'extract' })}>Extract</button>}
               <button disabled={busy} onClick={() => act({ type: 'endTurn' })}>End turn</button>
             </div>
             <div className="hand">
-              <div className="card played">
+              <div className={`card played ${state.active === FREE_MOVE ? 'free' : ''}`}>
                 <CardFace
                   card={CARDS[state.active]}
+                  state={state}
                   attack={{ on: aiming?.half === 'attack' && !aiming.basic, disabled: busy || state.usedAttack, pick: () => setMode({ half: 'attack', basic: false }) }}
                   move={{ on: aiming?.half === 'move' && !aiming.basic, disabled: busy || (state.usedMove && !state.moving), pick: () => setMode({ half: 'move', basic: false }) }}
                 />
               </div>
-              <div className="basics">
-                <button className={aiming?.half === 'attack' && aiming.basic ? 'on' : ''} disabled={busy || state.usedAttack} onClick={() => setMode({ half: 'attack', basic: true })}>Basic Attack {HERO.basicAttack}</button>
-                <button className={aiming?.half === 'move' && aiming.basic ? 'on' : ''} disabled={busy || state.usedMove} onClick={() => setMode({ half: 'move', basic: true })}>Basic Move {HERO.basicMove}</button>
-              </div>
+              {state.active !== FREE_MOVE && <div className="basics">
+                <button className={aiming?.half === 'attack' && aiming.basic ? 'on' : ''} disabled={busy || state.usedAttack} onClick={() => setMode({ half: 'attack', basic: true })}>Basic Attack {attackHalf(state, true).amount}</button>
+                <button className={aiming?.half === 'move' && aiming.basic ? 'on' : ''} disabled={busy || state.usedMove} onClick={() => setMode({ half: 'move', basic: true })}>Basic Move {moveHalf(state, true).amount}</button>
+              </div>}
             </div>
           </>
         )}
@@ -162,6 +258,20 @@ export function App() {
         </p>
       </footer>
 
+      {tipUnit && board && <Tooltip unit={tipUnit} order={order} at={board.screenOf(tipUnit.at)} />}
+
+      {tipObject && board && (
+        <Tip at={board.screenOf(hovered)}>
+          <h3>{OBJECTS[tipObject.kind].name}</h3>
+          <p>{tipObject.used ? 'Already used.' : OBJECTS[tipObject.kind].about}</p>
+          {!tipObject.used && <p>{usable.includes(key(hovered)) ? 'Click to use.' : 'Move next to it to use it.'}</p>}
+        </Tip>
+      )}
+
+      {using && state.objects[using] && <PrepDialog object={state.objects[using]} state={state} busy={busy} act={act} onClose={() => setUsing(null)} />}
+      {confirming && <ConfirmCard id={confirming} onClose={() => setConfirming(null)} onYes={() => { setConfirming(null); void act({ type: 'playCard', card: confirming }); }} />}
+      {settingsOpen && <SettingsDialog settings={settings} change={setSettings} onClose={() => setSettingsOpen(false)} />}
+
       {(won || state.phase === 'failed') && (
         <div className="overlay">
           <div className="result" role="dialog" aria-label="Run over">
@@ -170,6 +280,7 @@ export function App() {
             <dl>
               <dt>Coins kept</dt><dd>{won ? state.coins : `0 of ${state.coins}`}</dd>
               <dt>Experience kept</dt><dd>{won ? state.xp : `${keptXp(state)} of ${state.xp}`}</dd>
+              <dt>Floor reached</dt><dd>{state.floor + 1}</dd>
               <dt>Rounds</dt><dd>{state.round}</dd>
             </dl>
             <button className="exit" autoFocus onClick={restart}>Start a new run</button>
@@ -182,6 +293,8 @@ export function App() {
 
 const names = (ids: string[]) => (ids.length ? ids.map((id) => CARDS[id].name).join(', ') : 'none');
 
+const useLabel = (o: PrepObject) => (o.kind === 'chest' && o.used ? 'Look in chest' : OBJECTS[o.kind].use);
+
 function hint(s: GameState, mode: Mode, options: number): string {
   if (s.moving && mode?.half === 'move') return `${s.moving.left} movement left. Click a blue hex to keep moving.`;
   if (mode?.half === 'attack') return options ? 'Click an enemy to attack.' : 'No enemy in reach.';
@@ -189,6 +302,7 @@ function hint(s: GameState, mode: Mode, options: number): string {
   if (s.usedAttack && s.usedMove) return 'Both halves are used.';
   if (s.usedAttack) return 'Choose a move, or end your turn.';
   if (s.usedMove) return 'Choose an attack, or end your turn.';
+  if (s.active === FREE_MOVE) return 'Use the move, or end your turn.';
   return 'Use the attack and the move, in either order.';
 }
 
@@ -196,52 +310,61 @@ function Stat({ label, value }: { label: string; value: string | number }) {
   return <div className="stat"><span>{label}</span><strong>{value}</strong></div>;
 }
 
-interface Half { on: boolean; disabled: boolean; pick: () => void }
-
-function CardFace({ card, attack, move }: { card: Card; attack?: Half; move?: Half }) {
-  const half = (cls: string, [main, ...rest]: string[], lost: boolean | undefined, h?: Half) => {
-    const body = <><strong>{main}</strong>{rest.map((l) => <span key={l}>{l}</span>)}{lost && <em>Lost when used</em>}</>;
-    return h
-      ? <button className={`half ${cls} ${h.on ? 'on' : ''}`} disabled={h.disabled} onClick={h.pick}>{body}</button>
-      : <span className={`half ${cls}`}>{body}</span>;
-  };
+function TurnOrder({ order, current, round }: { order: Turn[]; current: string | null; round: number }) {
+  const at = order.findIndex((t) => t.who === current);
   return (
-    <>
-      {half('attack', describeAttack(card.attack), card.attack.lost, attack)}
-      <span className="title"><span>{card.name}</span><b title="Initiative: lower acts first">{card.initiative}</b></span>
-      {half('move', describeMove(card.move), card.move.lost, move)}
-    </>
+    <section>
+      <h2>Round {round} turn order</h2>
+      <ol className="order">
+        {order.map((t, i) => (
+          <li key={t.who} className={i === at ? 'now' : i < at ? 'done' : ''} aria-current={i === at ? 'step' : undefined}>
+            <b>{t.initiative ?? '?'}</b>
+            <div>
+              <strong>{t.who === 'hero' ? 'You' : ENEMIES[t.who].name}</strong>
+              <span>{t.action ?? (t.who === 'hero' ? 'Choosing a card' : 'Revealed after you play')}</span>
+              {t.move !== undefined && <span>Move {t.move}, {t.attack === null ? 'no attack' : `Attack ${t.attack}`}</span>}
+            </div>
+            {i === at && <em>Acting</em>}
+          </li>
+        ))}
+      </ol>
+    </section>
   );
 }
 
-const extras = (h: AttackHalf | MoveHalf) => [...(h.shield ? [`Shield ${h.shield}`] : []), ...(h.heal ? [`Heal ${h.heal}`] : [])];
-const describeAttack = (h: AttackHalf) => [`Attack ${h.amount}`, ...(h.range > 1 ? [`Range ${h.range}`] : []), ...(h.all ? ['All adjacent enemies'] : []), ...extras(h)];
-const describeMove = (h: MoveHalf) => [`Move ${h.amount}`, ...(h.jump ? ['Jump'] : []), ...extras(h)];
-
-function Enemies({ state }: { state: GameState }) {
-  const types = Object.values(ENEMIES).filter((t) => state.enemies.some((e) => e.type === t.id));
+function Tip({ at, children }: { at: { x: number; y: number }; children: ReactNode }) {
+  const x = Math.max(115, Math.min(innerWidth - 115, at.x));
+  const below = at.y < 250;
   return (
-    <section>
-      <h2>Enemies</h2>
-      {!types.length && <p>None in sight.</p>}
-      {types.map((t) => {
-        const drawn = state.enemyActions[t.id];
-        const a = drawn === undefined ? null : t.actions[drawn];
-        return (
-          <div className="enemy" key={t.id}>
-            <h3>{t.name} <span>× {state.enemies.filter((e) => e.type === t.id).length}</span></h3>
-            <p>Health {t.hp}, Move {t.move}, Attack {t.attack}{t.range > 1 ? `, Range ${t.range}` : ''}</p>
-            {a && (
-              <p className="drawn">
-                <b title="Initiative: lower acts first">{a.initiative}</b> {a.name}: Move {Math.max(0, t.move + a.move)}, {a.attack === null ? 'no attack' : `Attack ${t.attack + a.attack}`}
-              </p>
-            )}
-          </div>
-        );
-      })}
-      {state.enemies.length > 0 && state.phase === 'choose' && <p className="note">Enemies reveal their action after you play a card.</p>}
-      <p className="note">Traps deal {RULES.trapDamage}. Rubble costs {RULES.difficultCost} movement.</p>
-    </section>
+    <div className={`tooltip ${below ? 'below' : ''}`} role="tooltip" style={{ left: x, top: at.y + (below ? 46 : -42) }}>
+      {children}
+    </div>
+  );
+}
+
+function Tooltip({ unit, order, at }: { unit: Unit; order: Turn[]; at: { x: number; y: number } }) {
+  const type = unit.type === 'hero' ? null : ENEMIES[unit.type];
+  const turn = order.find((t) => t.who === unit.type);
+  const shield = effectTotal(unit, 'shield'), exposed = effectTotal(unit, 'exposed');
+  return (
+    <Tip at={at}>
+      <h3>{type ? type.name : 'You'}</h3>
+      <dl>
+        <dt>Health</dt><dd>{unit.hp}/{unit.maxHp}</dd>
+        {type && (
+          <>
+            <dt>Move</dt><dd>{type.move}</dd>
+            <dt>Attack</dt><dd>{type.attack}</dd>
+            <dt>Range</dt><dd>{type.range === 1 ? 'Melee' : type.range}</dd>
+          </>
+        )}
+      </dl>
+      {shield > 0 && <p><b>Shield {shield}:</b> attacks deal {shield} less.</p>}
+      {exposed > 0 && <p><b>Exposed {exposed}:</b> attacks that hit deal {exposed} more.</p>}
+      {type && turn?.action && (
+        <p>This round: <b>{turn.action} ({turn.initiative})</b><br />Move {turn.move}, {turn.attack === null ? 'no attack' : `Attack ${turn.attack}`}</p>
+      )}
+    </Tip>
   );
 }
 

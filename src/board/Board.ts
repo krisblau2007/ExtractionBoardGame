@@ -1,15 +1,16 @@
-import { Application, Container, Graphics, Text } from 'pixi.js';
+import { Application, Assets, Container, Graphics, Sprite, Text, type Texture } from 'pixi.js';
+import exposedIcon from '../assets/exposed.png';
 import { key, parseKey, round, type Hex } from '../engine/hex';
-import type { GameEvent, GameState, Tile, Unit } from '../engine/types';
+import type { Effect, GameEvent, GameState, PrepObject, Tile, Unit } from '../engine/types';
 
 const SIZE = 44;
 const COLORS = {
   floor: 0x33464c, line: 0x1a2529, rock: 0x6f7f82, rockDark: 0x4d5b5e, rubble: 0x5c6a5a, trap: 0xe0653a,
-  door: 0xa8763e, exit: 0x58d6a9, coin: 0xf0c04e, move: 0x7fc4e8, attack: 0xf06a4a,
-  hero: 0xe9dfc7, husk: 0xb4583a, arbalist: 0x8b7bb5, hp: 0x4f9a5e, hpLow: 0xe0653a, ink: 0x10181b,
+  door: 0xa8763e, exit: 0x58d6a9, coin: 0xf0c04e, move: 0x7fc4e8, attack: 0xf06a4a, use: 0xf0c04e,
+  hero: 0xe9dfc7, husk: 0xb4583a, arbalist: 0x8b7bb5, hp: 0x4f9a5e, hpLow: 0xe0653a, shield: 0x2f6fb0, ink: 0x10181b,
 };
 
-export type Highlight = 'move' | 'trap' | 'attack';
+export type Highlight = 'move' | 'trap' | 'attack' | 'use';
 
 const toPixel = (h: Hex) => ({ x: SIZE * Math.sqrt(3) * (h.q + h.r / 2), y: SIZE * 1.5 * h.r });
 const hexPoints = (cx: number, cy: number, radius: number) =>
@@ -21,6 +22,8 @@ const hexPoints = (cx: number, cy: number, radius: number) =>
 /** Draws the board and reports hex clicks. It knows nothing about the rules. */
 export class Board {
   onHex: (h: Hex) => void = () => {};
+  /** Called when the pointer reaches a different hex, or with null when it leaves the board. */
+  onHover: (h: Hex | null) => void = () => {};
   private app = new Application();
   private world = new Container();
   private ground = new Graphics();
@@ -31,11 +34,13 @@ export class Board {
   private units = new Map<string, Container>();
   private state: GameState | null = null;
   private fitted = false;
+  private exposedIcon!: Texture;
   private alive = true;
 
   static async create(host: HTMLElement): Promise<Board> {
     const b = new Board();
     await b.app.init({ resizeTo: host, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: window.devicePixelRatio });
+    b.exposedIcon = await Assets.load<Texture>(exposedIcon);
     host.appendChild(b.app.canvas);
     b.world.addChild(b.ground, b.marks, b.hover, b.unitLayer, b.fx);
     b.app.stage.addChild(b.world);
@@ -47,15 +52,25 @@ export class Board {
       const r = y / (SIZE * 1.5);
       return round(x / (SIZE * Math.sqrt(3)) - r / 2, r);
     };
+    let over: string | null = null;
     canvas.addEventListener('pointerdown', (e) => b.onHex(hexAt(e)));
     canvas.addEventListener('pointermove', (e) => {
+      const at = hexAt(e);
+      const h = b.state?.tiles[key(at)]?.revealed ? at : null;
+      const k = h && key(h);
+      if (k === over) return;
+      over = k;
+      b.onHover(h);
       b.hover.clear();
-      const h = hexAt(e);
-      if (!b.state?.tiles[key(h)]?.revealed) return;
+      if (!h) return;
       const p = toPixel(h);
       b.hover.poly(hexPoints(p.x, p.y, SIZE - 3)).stroke({ width: 2, color: 0xffffff, alpha: 0.5 });
     });
-    canvas.addEventListener('pointerleave', () => b.hover.clear());
+    canvas.addEventListener('pointerleave', () => {
+      over = null;
+      b.onHover(null);
+      b.hover.clear();
+    });
     b.app.ticker.add(() => b.fit());
     return b;
   }
@@ -101,13 +116,19 @@ export class Board {
       c.position.copyFrom(toPixel(u.at));
       c.alpha = 1;
       drawHp(c, u.hp, u.maxHp);
+      this.drawEffects(c, u.effects);
     }
   }
 
-  /** Animates from the state on screen to `next`. */
-  async play(events: GameEvent[], next: GameState) {
+  /** Animates from the state on screen to `next`, reporting turn order changes as they come up. */
+  async play(events: GameEvent[], next: GameState, onTurn: (e: GameEvent) => void) {
     for (const e of events) {
       if (!this.alive) return;
+      if (e.t === 'order' || e.t === 'turn') {
+        onTurn(e);
+        await this.tween(400, () => {});
+        continue;
+      }
       if (e.t === 'reveal') {
         this.show(next);
         continue;
@@ -130,6 +151,8 @@ export class Board {
         void this.float(c, e.mod === 'x2' ? `${label}!` : label, e.amount ? 0xff9a7a : 0xd5dde0);
         const x = c.x;
         await this.tween(260, (t) => { c.x = x + (e.amount ? Math.sin(t * 25) * 5 * (1 - t) : 0); });
+      } else if (e.t === 'effects') {
+        this.drawEffects(c, e.effects);
       } else if (e.t === 'heal') {
         const m = meta.get(c)!;
         drawHp(c, Math.min(m.max, m.hp + e.amount), m.max);
@@ -201,12 +224,34 @@ export class Board {
     this.world.position.set(this.world.x + (x - this.world.x) * k, this.world.y + (y - this.world.y) * k);
   }
 
+  /** One icon per kind of effect, either side of the health bar, with its total. */
+  private drawEffects(c: Container, effects: Effect[]) {
+    const { badges } = meta.get(c)!;
+    for (const old of badges.removeChildren()) old.destroy({ children: true });
+    const total = (kind: Effect['kind']) => effects.filter((e) => e.kind === kind).reduce((n, e) => n + e.amount, 0);
+    const shield = total('shield'), exposed = total('exposed');
+    if (shield) {
+      const icon = new Graphics()
+        .moveTo(-13, -13).lineTo(0, -17).lineTo(13, -13).quadraticCurveTo(14, 9, 0, 16).quadraticCurveTo(-14, 9, -13, -13).closePath()
+        .fill(COLORS.shield).stroke({ width: 2.5, color: 0xffffff });
+      icon.position.set(-29, 20);
+      badges.addChild(icon, badgeText(`${shield}x`, -29, 19));
+    }
+    if (exposed) {
+      const icon = new Sprite({ texture: this.exposedIcon, anchor: 0.5, position: { x: 31, y: 19 } });
+      icon.scale.set(28 / icon.texture.height);
+      badges.addChild(icon);
+      if (exposed > 1) badges.addChild(badgeText(`${exposed}x`, 36, 32));
+    }
+  }
+
   private drawGround(s: GameState) {
     const g = this.ground.clear();
     for (const [k, t] of Object.entries(s.tiles)) {
       if (!t.revealed) continue;
       const p = toPixel(parseKey(k));
       drawTile(g, p.x, p.y, t);
+      if (s.objects[k]) drawObject(g, p.x, p.y, s.objects[k]);
       if (s.loot[k]) drawCoins(g, p.x, p.y, s.loot[k]);
     }
   }
@@ -224,11 +269,37 @@ function drawTile(g: Graphics, x: number, y: number, t: Tile) {
   } else if (t.kind === 'extraction') {
     g.poly(hexPoints(x, y, SIZE - 5)).fill({ color: COLORS.exit, alpha: 0.18 }).stroke({ width: 4, color: COLORS.exit });
     g.poly([x - 11, y + 2, x, y - 18, x + 11, y + 2]).fill(COLORS.exit).rect(x - 4, y, 8, 16).fill(COLORS.exit);
+  } else if (t.kind === 'stairs') {
+    g.poly(hexPoints(x, y, SIZE - 5)).fill(0x22343b).stroke({ width: 4, color: COLORS.move });
+    for (let i = 0; i < 4; i++) g.rect(x - 20 + i * 6, y - 16 + i * 9, 40 - i * 12, 6).fill({ color: COLORS.move, alpha: 1 - i * 0.2 });
   } else if (t.kind === 'door' && t.open) {
     g.poly(hexPoints(x, y, SIZE - 5)).stroke({ width: 4, color: COLORS.door, alpha: 0.6 });
   } else if (t.kind === 'door') {
     g.poly(hexPoints(x, y, SIZE - 5)).fill(COLORS.door);
     g.rect(x - 2, y - 28, 4, 56).fill(0x6e4a22).circle(x - 9, y, 4).circle(x + 9, y, 4).fill(0x3c2812);
+  }
+}
+
+function drawObject(g: Graphics, x: number, y: number, o: PrepObject) {
+  const edge = { width: 3, color: COLORS.ink };
+  g.ellipse(x, y + 22, 26, 8).fill({ color: 0, alpha: 0.35 });
+  if (o.kind === 'chest') {
+    g.roundRect(x - 24, y - 4, 48, 26, 3).fill(COLORS.door).stroke(edge);
+    if (o.used) g.rect(x - 24, y - 24, 48, 12).fill(0x6e4a22).stroke(edge).rect(x - 21, y - 11, 42, 7).fill(COLORS.ink);
+    else g.roundRect(x - 26, y - 18, 52, 16, 6).fill(0xc08a4c).stroke(edge).rect(x - 5, y - 7, 10, 12).fill(COLORS.coin).stroke({ width: 2, color: COLORS.ink });
+  } else if (o.kind === 'shop') {
+    g.rect(x - 22, y - 6, 4, 28).rect(x + 18, y - 6, 4, 28).fill(0x6e4a22);
+    g.rect(x - 26, y + 6, 52, 14).fill(COLORS.door).stroke(edge);
+    for (let i = 0; i < 4; i++) g.poly([x - 28 + i * 14, y - 24, x - 14 + i * 14, y - 24, x - 14 + i * 14, y - 8, x - 21 + i * 14, y - 3, x - 28 + i * 14, y - 8]).fill(i % 2 ? COLORS.hero : COLORS.husk).stroke({ width: 2, color: COLORS.ink });
+    g.circle(x, y + 2, 7).fill(COLORS.coin).stroke({ width: 2, color: COLORS.ink });
+  } else if (o.kind === 'shrine') {
+    const color = o.used ? COLORS.rock : COLORS.exit;
+    g.poly([x - 22, y + 22, x - 16, y - 18, x, y - 28, x + 16, y - 18, x + 22, y + 22]).fill(COLORS.rockDark).stroke(edge);
+    g.rect(x - 4, y - 14, 8, 28).rect(x - 13, y - 5, 26, 8).fill(color);
+  } else {
+    g.poly([x - 6, y - 14, x + 6, y - 14, x + 6, y - 6, x + 18, y + 14, x + 12, y + 22, x - 12, y + 22, x - 18, y + 14, x - 6, y - 6]).fill(0xc9455a).stroke(edge);
+    g.rect(x - 8, y - 24, 16, 10).fill(COLORS.door).stroke(edge);
+    g.rect(x - 3, y, 6, 16).rect(x - 8, y + 5, 16, 6).fill(0xffffff);
   }
 }
 
@@ -238,7 +309,14 @@ function drawCoins(g: Graphics, x: number, y: number, n: number) {
   }
 }
 
-const meta = new WeakMap<Container, { hp: number; max: number; bar: Graphics; num: Text }>();
+const meta = new WeakMap<Container, { hp: number; max: number; bar: Graphics; num: Text; badges: Container }>();
+
+function badgeText(text: string, x: number, y: number): Text {
+  const t = new Text({ text, resolution: 3, style: { fontFamily: 'Segoe UI, sans-serif', fontSize: 16, fontWeight: 'bold', fill: 0xffffff, stroke: { color: COLORS.ink, width: 3 } } });
+  t.anchor.set(0.5);
+  t.position.set(x, y);
+  return t;
+}
 
 function drawUnit(u: Unit): Container {
   const c = new Container();
@@ -260,8 +338,9 @@ function drawUnit(u: Unit): Container {
   const num = new Text({ text: '', resolution: 3, style: { fontFamily: 'Georgia, serif', fontSize: 14, fontWeight: 'bold', fill: 0xffffff, stroke: { color: COLORS.ink, width: 3 } } });
   num.anchor.set(0.5);
   num.position.set(0, 31);
-  c.addChild(g, bar, num);
-  meta.set(c, { hp: u.hp, max: u.maxHp, bar, num });
+  const badges = new Container();
+  c.addChild(g, bar, num, badges);
+  meta.set(c, { hp: u.hp, max: u.maxHp, bar, num, badges });
   return c;
 }
 
