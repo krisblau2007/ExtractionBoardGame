@@ -131,12 +131,21 @@ export interface GameState {
   /** Enemies still to act, and what happens once they have. */
   queue: string[];
   then: 'heroTurn' | 'endRound' | 'finishRest' | null;
-  /** The attack waiting on the player in the 'defend' phase. */
-  incoming: { from: string; damage: number; mod: Modifier } | null;
+  /**
+   * The attack waiting on the player in the 'defend' phase. `base` is the attack before its modifier;
+   * `shielded` and `negated` come from items used against it.
+   */
+  incoming: { from: string; base: number; mod: Modifier; damage: number; shielded: number; negated: boolean } | null;
+  /** Item abilities used this run, keyed "uid:index". Spent ones refresh on a long rest. */
+  itemUse: Record<string, 'spent' | 'lost'>;
+  /** Boosts from items for the hero's next attack or move this turn. */
+  boost: Boost;
   log: string[];
   /** What happened during the last action, for the board to animate. */
   events: GameEvent[];
 }
+
+export interface Boost { attack: number; meleeAttack: number; range: number; allAdjacent: boolean; move: number }
 
 export type Action =
   | { type: 'playCard'; card: string }
@@ -169,6 +178,8 @@ export type Action =
   | { type: 'sleeveCard'; sleeve: string; card: string }
   /** Takes the sleeve off a found card into the backpack or pockets, before playing a card. */
   | { type: 'unsleeveCard'; card: string }
+  /** Uses ability `ability` of an equipped item or a consumable on the belt. `picks` are chosen cards, or "uid:index" of an item ability to restore. */
+  | { type: 'useItem'; uid: string; ability: number; picks?: string[] }
   /** Recovers a lost card, if any are lost. */
   | { type: 'useShrine'; recover: string | null }
   | { type: 'buyHealing' }

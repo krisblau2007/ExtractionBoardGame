@@ -1,7 +1,7 @@
 import poolsJson from '../data/lootpools.json';
 import { CARDS, ENEMIES, RULES } from './data';
 import { next, pick } from './rng';
-import { GEAR, stackMax, type Rarity } from './stash';
+import { GEAR, shopPrice, stackMax, type Rarity } from './stash';
 
 /**
  * A loot pool from lootpools.json. Coins are rolled separately from the drops. Each drop first picks an
@@ -28,13 +28,13 @@ export const itemsOfKind = (kind: string) => Object.values(GEAR).filter((g) => g
 /** One thing rolled: an item, a card (gear "card") or a stack of coins. */
 export interface Drop { gear: string; card?: string; count?: number }
 
-const RARITIES = RULES.rarities as Record<Rarity, { weight: number; price: number }>;
+const RARITIES = RULES.rarities as Record<Rarity, { weight: number; valuePerSpace: number }>;
 const TIERS = Object.keys(RARITIES) as Rarity[];
 
 export const rarityOf = (d: Drop): Rarity => ((d.card ? CARDS[d.card].rarity : GEAR[d.gear].rarity) ?? 'common') as Rarity;
 
-/** What a shop charges: the item's own price, or its rarity's. */
-export const priceOf = (d: Drop) => (d.card ? undefined : GEAR[d.gear].price) ?? RARITIES[rarityOf(d)].price;
+/** What a shop charges for it. */
+export const priceOf = (d: Drop) => shopPrice(d.gear, d.card);
 
 export const dropName = (d: Drop) => (d.card ? CARDS[d.card].name : d.count ? `${d.count} coins` : GEAR[d.gear].name);
 

@@ -140,10 +140,10 @@ header button { align-self: center; padding: 4px 12px; }
 .grid { position: relative; background-color: #111819; border: 2px solid var(--rivet); box-sizing: content-box;
   background-image: linear-gradient(to right, #26343a 1px, transparent 1px), linear-gradient(to bottom, #26343a 1px, transparent 1px); }
 .pockets { display: flex; gap: 8px; }
-.doll { display: grid; grid-template-areas: 'amulet helmet .' 'hand1 body hand2' 'rings boots .'; gap: 10px 14px; justify-content: start; align-items: start; margin-bottom: 16px; }
+.doll { display: grid; grid-template-areas: 'amulet helmet deckbox' 'hand1 body hand2' 'hand1 belt hand2' 'ring1 boots ring2'; gap: 10px 14px; justify-content: start; align-items: start; margin-bottom: 16px; }
 .doll > div { display: flex; justify-content: center; }
-.doll .rings { gap: 8px; justify-content: flex-end; }
-.slots { display: flex; gap: 16px; align-items: flex-start; }
+.doll .ring.left { justify-content: flex-end; }
+.doll .ring.right { justify-content: flex-start; }
 .slot-wrap { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--dim); }
 .slot { position: relative; display: grid; place-items: center; background: #111819; border: 2px dashed #4b6068; border-radius: 4px; box-sizing: content-box; }
 .slot em { font-size: 12px; text-align: center; padding: 4px; }
@@ -186,6 +186,8 @@ header button { align-self: center; padding: 4px 12px; }
 .loadout, .carried, .stash { flex: none; }
 .carried { min-width: calc(var(--cell) * 5); }
 .deckbox { flex: 1 1 calc(var(--cell) * 7.5 + 40px); min-width: calc(var(--cell) * 7.5 + 40px); max-width: calc(var(--cell) * 16 + 40px); }
+.stash-screen .sell { flex: 1 1 calc(var(--cell) * 7.5 + 40px); min-width: calc(var(--cell) * 7.5 + 40px); }
+.stash-screen .sell .row { display: flex; gap: 8px; }
 .box-cards { display: flex; flex-wrap: wrap; gap: 8px; min-height: 130px; padding: 8px; margin-bottom: 18px; border: 2px solid var(--rivet); border-radius: 6px; background: #111819; }
 .box-cards.pool { min-height: 0; }
 .card.mini { flex: 0 0 calc(var(--cell) * 2.5); min-width: 0; height: calc(var(--cell) * 3.2); font-size: clamp(8px, calc(var(--cell) * 0.24), 14px); }
@@ -243,3 +245,25 @@ header button { align-self: center; padding: 4px 12px; }
 .peek .rarity-rare { color: #7fb2f0; }
 .peek .rarity-epic { color: #cf8cf0; }
 .peek .rarity-legendary { color: #f5a85a; }
+
+
+/* Items usable right now, in the bottom row beside the cards. */
+.item-bar .item-use { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 118px; min-height: 120px; padding: 8px 6px; text-align: center; }
+.item-bar .item-use span { color: var(--dim); font-size: 12px; }
+.item-bar .item-use small { color: var(--gold); }
+.item-icon { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; stroke-linecap: round; flex: none; }
+ul.pick { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 4px; }
+ul.pick button { width: 100%; text-align: left; }
+ul.pick button.on { background: var(--gold); color: var(--bone-ink); }
+
+/* Spent, lost and uses left on item tiles. */
+.tile .status { margin-top: 2px; padding: 0 4px; border-radius: 3px; background: rgb(0 0 0 / 0.45); color: var(--gold); }
+.tile.used { filter: grayscale(0.8) brightness(0.75); }
+
+/* What each item gives, in the run's inventory window. */
+.item-summary ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.item-summary li { display: flex; gap: 8px; align-items: flex-start; }
+.item-summary p { margin: 2px 0 0; font-size: 13px; }
+.item-summary p.spent, .item-summary p.lost { opacity: 0.6; }
+.item-summary b.ready { color: var(--exit); }
+.item-summary small { color: var(--gold); }

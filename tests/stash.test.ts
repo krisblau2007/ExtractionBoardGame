@@ -3,7 +3,8 @@ import { CARDS, HERO } from '../src/engine/data';
 import { newRun } from '../src/engine/game';
 import {
   addTestItems, applySleeve, DEBUG, bagGrid, CLASS_CARD_LIMIT, deck, findSpace, footprint, GEAR, inBox, inGrid, inSlot, move,
-  newProfile, packForRun, removeSleeve, repair, toggleClassCard, whyNot, type Profile, type Thing, type Where,
+  closeSell, itemValue, newProfile, openSell, packForRun, removeSleeve, repair, sell, SELL_GRID, sellTotal, shopPrice, toggleClassCard,
+  vendorValue, whyNot, whyNotSell, type Profile, type Thing, type Where,
 } from '../src/engine/stash';
 
 const find = (p: Profile, gear: string) => p.things.find((t) => t.gear === gear)!;
@@ -11,6 +12,25 @@ const find = (p: Profile, gear: string) => p.things.find((t) => t.gear === gear)
 function withItems(...items: [string, Where][]): Profile {
   const p = newProfile();
   for (const [gear, where] of items) p.things.push({ uid: `x${p.things.length}`, gear, at: where });
+  return p;
+}
+
+/** The items these tests rely on, kept apart from debug.json so its list can change. */
+const KIT = [
+  'frame-pack', 'rucksack', 'satchel', 'vault-deckbox', 'reinforced-deckbox', 'warmaul', 'shortsword', 'honed-edge', 'buckler',
+  'scale-coat', 'iron-cap', 'treads', 'lantern', 'copper-ring', 'bone-ring', 'cog-amulet', 'sleeve', 'sleeve',
+];
+/** A new character with the test kit, some found cards and coins in the stash. */
+function stocked(): Profile {
+  const p = newProfile();
+  const add = (gear: string, extra: Partial<Thing> = {}) => {
+    const at = findSpace(p, gear, 'stash')!;
+    p.things.push({ uid: `t${p.next++}`, gear, at, ...extra });
+  };
+  for (const gear of KIT) add(gear);
+  for (const card of ['cinder-volley', 'siphon-blade', 'stalwart-stance', 'reckless-charge']) add('card', { card });
+  add('coins', { count: 99 });
+  add('coins', { count: 51 });
   return p;
 }
 
@@ -59,10 +79,12 @@ describe('a new character', () => {
 });
 
 describe('the stash grid', () => {
-  const p = addTestItems(newProfile());
+  const p = stocked();
 
   it('places the test items from debug.json without overlapping', () => {
-    expect(p.things.length).toBe(1 + DEBUG.testItems.length + DEBUG.testCards.length + Math.ceil(DEBUG.testCoins / 99));
+    const q = addTestItems(newProfile());
+    expect(q.things.length).toBe(1 + DEBUG.testItems.length + DEBUG.testCards.length + Math.ceil(DEBUG.testCoins / 99));
+    checkGrids(q);
     checkGrids(p);
   });
 
@@ -110,7 +132,7 @@ describe('old saves', () => {
 });
 
 describe('backpacks', () => {
-  const p = addTestItems(newProfile());
+  const p = stocked();
   const bag = find(p, 'rucksack');
 
   it('go in the backpack slot, and nothing else does', () => {
@@ -154,7 +176,7 @@ describe('backpacks', () => {
 });
 
 describe('equipment slots', () => {
-  const p = addTestItems(newProfile());
+  const p = stocked();
 
   it('take only their kinds of item', () => {
     for (const [gear, slot] of [['iron-cap', 'helmet'], ['scale-coat', 'body'], ['treads', 'boots'], ['cog-amulet', 'amulet'], ['copper-ring', 'ring-2']] as const) {
@@ -213,12 +235,13 @@ describe('equipment slots', () => {
 });
 
 describe('deckboxes', () => {
-  const p = addTestItems(newProfile());
+  const p = stocked();
   const starter = inSlot(p, 'deckbox')!;
   const card = find(p, 'card');
 
   it('always keep one equipped', () => {
-    expect(whyNot(p, starter.uid, findSpace(p, 'starter-deckbox', 'stash')!)).toMatch(/always need a deckbox/);
+    const fresh = newProfile();
+    expect(whyNot(fresh, inSlot(fresh, 'deckbox')!.uid, findSpace(fresh, 'starter-deckbox', 'stash')!)).toMatch(/always need a deckbox/);
   });
 
   it('swap with the equipped one', () => {
@@ -276,7 +299,7 @@ describe('deckboxes', () => {
 });
 
 describe('sleeves', () => {
-  const p = addTestItems(newProfile());
+  const p = stocked();
 
   it('are used up on a found card', () => {
     const sleeve = find(p, 'sleeve');
@@ -306,5 +329,69 @@ describe('sleeves', () => {
     const card = find(p, 'card');
     const q = move(p, card.uid, { box: box.uid });
     expect(inBox(applySleeve(q, find(q, 'sleeve').uid, card.uid), box.uid)[0].sleeved).toBe(true);
+  });
+});
+
+describe('item values', () => {
+  it('are spaces times the rarity value, twice that for trinkets, and shops charge twice that', () => {
+    expect(itemValue('shortsword')).toBe(1 * 3 * 2);
+    expect(itemValue('honed-edge')).toBe(1 * 3 * 8);
+    expect(itemValue('etched-gear-plate')).toBe(1 * 2 * 8 * 2);
+    expect(itemValue('coins')).toBe(0);
+    expect(shopPrice('honed-edge')).toBe(48);
+  });
+
+  it('shrink with the uses a consumable has left', () => {
+    const full = itemValue('field-medkit');
+    const kit = (uses?: number): Thing => ({ uid: 'k', gear: 'field-medkit', uses, at: { grid: 'stash', x: 0, y: 0, turned: false } });
+    expect([vendorValue(kit()), vendorValue(kit(2)), vendorValue(kit(1))]).toEqual([full, Math.round(full * 2 / 3), Math.round(full / 3)]);
+  });
+});
+
+describe('selling', () => {
+  const at = (x: number, y: number): Where => ({ grid: SELL_GRID, x, y, turned: false });
+
+  it('turns what is in the sell window into coins in the stash', () => {
+    let p = openSell(withItems(
+      ['coins', { grid: 'stash', x: 0, y: 0, turned: false }],
+      ['honed-edge', { grid: 'stash', x: 3, y: 0, turned: false }],
+      ['brass-cog', { grid: 'stash', x: 5, y: 0, turned: false }],
+    ));
+    find(p, 'coins').count = 90;
+    p = move(p, find(p, 'honed-edge').uid, at(0, 0));
+    p = move(p, find(p, 'brass-cog').uid, at(2, 0));
+    const total = itemValue('honed-edge') + itemValue('brass-cog');
+    expect(sellTotal(p)).toBe(total);
+    const sold = sell(p);
+    expect(inGrid(sold, SELL_GRID)).toEqual([]);
+    expect(sold.things.filter((t) => t.gear === 'coins').reduce((n, t) => n + (t.count ?? 1), 0)).toBe(90 + total);
+  });
+
+  it('puts unsold items back in the stash when closed', () => {
+    let p = openSell(withItems(['brass-cog', { grid: 'stash', x: 0, y: 0, turned: false }]));
+    p = move(p, find(p, 'brass-cog').uid, at(0, 0));
+    p = closeSell(p);
+    expect(find(p, 'brass-cog').at).toMatchObject({ grid: 'stash' });
+    expect(p.grids?.[SELL_GRID]).toBeUndefined();
+  });
+
+  it('refuses the starting deckbox, coins and full backpacks', () => {
+    const p = withItems(['coins', { grid: 'stash', x: 0, y: 0, turned: false }], ['satchel', { grid: 'stash', x: 2, y: 0, turned: false }]);
+    expect(whyNotSell(p, inSlot(p, 'deckbox')!)).toMatch(/starting deckbox/);
+    expect(whyNotSell(p, find(p, 'coins'))).toMatch(/Coins/);
+    expect(whyNotSell(p, find(p, 'satchel'))).toBeNull();
+  });
+});
+
+describe('class items', () => {
+  it('are equipped only by their classes', () => {
+    GEAR['test-gun'] = { id: 'test-gun', name: 'Test Gun', kind: 'weapon', w: 1, h: 2, classes: ['gunner'] };
+    try {
+      const p = withItems(['test-gun', { grid: 'stash', x: 0, y: 0, turned: false }]);
+      expect(whyNot(p, find(p, 'test-gun').uid, { slot: 'hand-1' })).toMatch(/Only gunner/);
+      expect(HERO.id).toBe('reclaimer');
+    } finally {
+      delete GEAR['test-gun'];
+    }
   });
 });

@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node scripts/test.mjs run"
+    "test": "node scripts/test.mjs run",
+    "loot-report": "node scripts/loot-report.mjs"
   },
   "dependencies": {
     "pixi.js": "^8.23.0",

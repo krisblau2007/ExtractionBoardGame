@@ -2,11 +2,12 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Board, type Highlight } from '../board/Board';
 import { heroReach, heroTargets } from '../engine/board';
 import { CARDS, ENEMIES, FLOORS, FREE_MOVE } from '../engine/data';
-import { apply, attackHalf, canDescend, canExtract, canRest, canUse, coins, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
+import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
 import { key, same, type Hex } from '../engine/hex';
-import { GEAR, inSlot, packForRun, returnFromRun, SLOTS, type Profile, type RunOutcome, type Slot } from '../engine/stash';
+import { packForRun, returnFromRun, type Profile, type RunOutcome } from '../engine/stash';
 import type { Action, GameState, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
 import { CardFace } from './CardFace';
+import { ItemBar } from './Items';
 import { InventoryWindow } from './Loot';
 import { ConfirmCard, ConfirmLeave, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
 import { loadProfile, saveProfile, StashScreen } from './Stash';
@@ -180,7 +181,6 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const tipObject = !busy && hovered && state.objects[key(hovered)];
   const tipSack = !busy && !tipUnit && hovered && Object.values(state.containers).find((c) => c.kind !== 'chest' && c.at === key(hovered));
   const sacks = busy ? [] : openable(state).filter((c) => c.kind !== 'chest');
-  const equipped = (Object.keys(SLOTS) as Slot[]).map((slot) => inSlot(state.inv, slot)).filter((t) => t && (['attack', 'move', 'maxHp', 'restHeal'] as const).some((b) => GEAR[t.gear][b]));
   const openButtons = sacks.map((c) => (
     <button key={c.id} className="use" onClick={() => openLoot(c.id)}>Open {c.name}{state.moving ? ' and end movement' : ''}</button>
   ));
@@ -201,12 +201,6 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
 
       <aside>
         <TurnOrder order={order} current={current} round={state.round} />
-        {equipped.length > 0 && (
-          <section>
-            <h2>Equipped</h2>
-            <ul className="items">{equipped.map((t) => <li key={t!.uid}><strong>{GEAR[t!.gear].name}</strong><span>{GEAR[t!.gear].text}</span></li>)}</ul>
-          </section>
-        )}
         <Log lines={state.log} />
       </aside>
 
@@ -237,6 +231,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
                   <CardFace card={CARDS[id]} state={state} />
                 </button>
               ))}
+              {!restPick && <ItemBar state={state} busy={busy} act={act} aiming={null} />}
             </div>
           </>
         )}
@@ -246,10 +241,10 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
             <div className="bar">
               <p>
                 <strong className="danger">{ENEMIES[state.enemies.find((e) => e.id === state.incoming!.from)!.type].name} hits you for {state.incoming.damage}{state.incoming.damage >= state.hero.hp ? ', which will kill you' : ''}.</strong>{' '}
-                Lose 1 card from your hand or 2 discarded cards to negate it.
+                {state.incoming.damage > 0 && canNegate(state) && 'Lose 1 card from your hand or 2 discarded cards to negate it.'}
               </p>
-              <button disabled={busy || !negates(state, picks)} onClick={() => act({ type: 'defend', lose: picks })}>Lose {picks.length > 1 ? 'cards' : 'card'} and negate</button>
-              <button className="danger" disabled={busy} onClick={() => act({ type: 'defend', lose: [] })}>Take {state.incoming.damage} damage</button>
+              {state.incoming.damage > 0 && canNegate(state) && <button disabled={busy || !negates(state, picks)} onClick={() => act({ type: 'defend', lose: picks })}>Lose {picks.length > 1 ? 'cards' : 'card'} and negate</button>}
+              <button className="danger" disabled={busy} onClick={() => act({ type: 'defend', lose: [] })}>{state.incoming.damage > 0 ? `Take ${state.incoming.damage} damage` : 'Continue'}</button>
             </div>
             <div className="hand">
               {[
@@ -272,6 +267,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
                   ))}
                 </div>
               ))}
+              <ItemBar state={state} busy={busy} act={act} aiming={null} />
             </div>
           </>
         )}
@@ -305,6 +301,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
                 <button className={aiming?.half === 'attack' && aiming.basic ? 'on' : ''} disabled={busy || state.usedAttack} onClick={() => setMode({ half: 'attack', basic: true })}>Basic Attack {attackHalf(state, true).amount}</button>
                 <button className={aiming?.half === 'move' && aiming.basic ? 'on' : ''} disabled={busy || state.usedMove} onClick={() => setMode({ half: 'move', basic: true })}>Basic Move {moveHalf(state, true).amount}</button>
               </div>}
+              <ItemBar state={state} busy={busy} act={act} aiming={aiming?.half ?? null} />
             </div>
           </>
         )}

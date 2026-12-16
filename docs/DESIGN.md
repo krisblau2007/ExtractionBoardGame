@@ -163,6 +163,50 @@ Start with the basic functionality. Balance and specifics come after it works.
 - Debug options are listed in [debug.json](../src/data/debug.json): "Add test items"
   at the stash, and "Roll new items" in loot containers.
 
+### Items (16 December 2026)
+Still being worked out with Kris; see "Open questions".
+- Most items are limited to certain classes, since a futuristic gun makes no sense
+  to a medieval barbarian, or with their cards. Rings and amulets work for every
+  class.
+- Most items have spent (exhausted) or lost abilities, as in Gloomhaven and
+  Frosthaven. Only high-tier items have permanent abilities. For example, Servo
+  Greaves (+1 move always) should be very rare.
+- An item's coin value is the number of grid spaces it takes up times a value for
+  its rarity, as in Dark and Darker. This gives every item a value per space,
+  which is what matters most with a grid inventory.
+- A new "Belt" equipment slot holds consumables usable during a run: healing,
+  attack boosts and so on.
+- Trinkets: items with no use except being sold for coins. They have the highest
+  value per space of any item of their rarity.
+- Value per space doubles with rarity. Gear: common 2, uncommon 4, rare 8, epic 16,
+  legendary 32. Trinkets: about twice that. (Starting numbers, to tune.)
+- Shop prices are separate from sell values. A shop price follows how strong the
+  item is, at about twice its sell value, as in Gloomhaven. (So a big, weak item is
+  not expensive to buy just because it is big.)
+- Three ways an ability is used:
+  - Spent: used once, then refreshed by a long rest.
+  - Lost: used once, then unusable until restored. The item stays in the inventory.
+    Consumables, card abilities and prep room purchases can restore lost abilities.
+  - Permanent: always on. Epic and legendary only.
+  Items may also have a number of uses, as in Frosthaven.
+- Consumables are different from lost abilities: a consumable is destroyed when used.
+- Using an item is free on the player's turn. Some can also be used when something
+  happens to the player: a shield asks whether to spend a use to reduce an attack.
+- Rarity is fixed per item for now (a Shortsword is always common). Stronger
+  versions are separate items. Rolling rarity per drop, as in Dark and Darker, may
+  come later.
+- Items of any class can drop, unweighted for now, but only those for the player's
+  class can be equipped. Others can be carried out and sold. Most items fit several
+  classes (anyone can wear a linen tunic); some fit only one. Loot may be weighted
+  toward the player's class later, if their items get too hard to find.
+- The belt is an equipment item. Its rarity sets how many consumable slots it has:
+  common 1, rising with rarity. Consumables are only usable from the belt.
+  Belt slots are 1x1 for now. Later, some consumables may need a 1x2 belt slot.
+- Consumables do not stack. Rarer consumables may have several uses instead (like
+  Tarkov's Esmarch against the CALOK-B, or Ibuprofen against Analgin).
+- Coins stay at 99 per stack while the stash is small. If the stash grows, the stack
+  limit can drop, as in Dark and Darker, with coin containers to hold more.
+
 ### Cards and turns
 - Start with a hand of 7 cards.
 - Play one card per turn, not two.
@@ -223,12 +267,23 @@ hand. Rules and sizes are in [src/engine/stash.ts](../src/engine/stash.ts) and
 **Runs and the stash (connected):** a run takes what is equipped, in the pockets,
 backpack and deckbox. Extracting brings all of it back where it was. Failing loses
 it, except the starting deckbox (equipped again), class cards and sleeved cards. The
-result is saved the moment the run ends. Four items have effects while equipped:
-Honed Edge, Plated Vest, Servo Greaves and Field Kit. The rest are placeholders.
+result is saved the moment the run ends.
+
+**Items (first pass):** every item in [gear.json](../src/data/gear.json) does
+something. Abilities are spent (back after a long rest), lost (back only when
+restored) or used up (consumables). Servo Greaves (+1 move) and Bastion Plate
+(+3 health) are permanent, and show on the cards. Abilities are used from an Items
+section in the bottom row, beside the cards, which shows only what can be used at
+that moment (Kris's rule). Items that work "when attacked" (shields, armour, Iron
+Cap, Bulwark Charge) appear there when an attack is about to hit. The inventory
+window shows what is spent, lost or partly used, on the item tiles and in an "Item
+effects" summary. Consumables work only from the belt, a new
+equipment slot. Items can be limited to classes. Values are size times rarity, and
+a Sell button at the stash turns items into coins.
 
 **Not built:** saving during a run (closing the browser mid-run cancels the run, as
-if it never happened), exhaustion and lost item effects, outpost, sleeve
-containers, shop floors, vendors, elements, allies, levelling up, keeping
+if it never happened), outpost, sleeve containers, shop floors, buying at the
+outpost, elements, allies, levelling up, keeping
 experience, choosing to extract or go deeper, hosting.
 
 ### Choices made while building the stash
@@ -252,7 +307,7 @@ Kris has not ruled on these, so they can change.
   to the stash the same way.
 - Hovering over any item shows a tooltip: its full name, its type (such as "Two-handed
   weapon" or "Sleeved card"), what it does, its size and its vendor value. Cards also
-  show their face full size. Every item is worth 1 coin until vendors are built.
+  show their face full size.
 - The whole screen scales with the window, from one grid cell size of 28 to 72 pixels.
   Below 28 the page scrolls instead. Names too long for their tile are cut short with
   "…" word by word, and the tooltip gives the full name. The sizes each column needs
@@ -284,6 +339,36 @@ Kris has not ruled on these, so they can change.
   can still be used. It also finishes the move, so a loot sack underfoot can then be
   opened. It never ends the turn, not even with the free move in a prep room.
 
+### Choices made while building items
+Kris has not ruled on these, so they can change.
+- An attack, range or move boost from an item applies to the hero's next attack or
+  move this turn, and is gone at the end of the turn if not used. A move boost used
+  partway through a move adds to it at once.
+- Items are used before or after playing a card, as long as it is the hero's turn.
+  Boosts need a card played first.
+- When an attack is about to hit, the player is asked if they could negate it with
+  cards, or if they have an item that works when attacked. Shields from items
+  stack with the hero's own shield. Iron Cap turns an x2 modifier into +0.
+- "Restore" picks (Focus Draught, Bone Ring, Restoration Salve, Tinker's Oil) open a
+  list to choose from.
+- A consumable with several uses keeps the uses it has left, also after extracting.
+  It sells for its share of uses left: 1 of 3 uses is a third of the value (Kris's
+  rule), rounded.
+- While a move is aimed or under way, the Items section shows only move boosts.
+  While an attack is aimed, only attack boosts. A range boost shows only when the
+  played card has a ranged attack.
+- The Sell window is a 6x6 grid beside the stash. Items go in by dragging or
+  Ctrl+click. "Sell" adds the coins to the stash, topping up stacks first. Closing
+  it, entering the dungeon or reloading the page puts unsold items back. The
+  starting deckbox, coins, and backpacks, belts or deckboxes with something in them
+  cannot be sold.
+- The belt slot sits between the hands, below the body armour, and a ring slot is
+  on each side of the boots (Kris's layout). That took the deckbox's place beside the
+  boots, so the deckbox slot moved to the top right, beside the helmet.
+- The backpack slot sits with the pockets: pockets, then the belt's slots, then the
+  backpack slot, then the backpack's space (Kris's layout).
+- Coin drops were not raised, so most shop items cost more than a run brings in.
+
 ### Choices made while building loot
 Kris has not ruled on these, so they can change.
 - No separate item kind file: a kind's items are every item in gear.json with that
@@ -298,8 +383,7 @@ Kris has not ruled on these, so they can change.
   (1 + improvement): at 1, a rare entry is 4 times likelier than normal.
 - The pools and every item's rarity are first guesses. Cards found in the dungeon
   have rarities too, in [cards.json](../src/data/cards.json).
-- Shop prices: an item's own price if it has one, otherwise its rarity's price
-  (common 3, uncommon 5, rare 8, epic 12, legendary 20). The shop rolls 3 different
+- Shop prices are twice the sell value (`shopMarkup` in rules.json). The shop rolls 3 different
   things from its own pool. What is bought goes in the backpack or pockets, and
   cannot be bought without room.
 - The prep room chest uses a pool with a rarity improvement of 1.
@@ -331,6 +415,20 @@ about 14 rounds. It takes loot from sacks but never equips it, so the drop from 
 came from chests no longer giving an item automatically.
 Kris wants it quick and easy for now, to keep testing fast.
 
+### Loot bot
+A second bot style, for tuning loot. It opens every door, empties every sack, cache
+and chest it can reach, equips anything that fits an empty slot, puts consumables
+on its belt, drops its cheapest loot for anything worth more, uses heals and
+shields, and buys the most valuable thing it can afford. It heads for the exit only
+when nothing is left, even if that means failing.
+`npm run loot-report` plays it 200 times (`npm run loot-report -- 500` for more) and
+writes `reports/loot-report.md`: results, average value and coins carried at the
+end, items by rarity, how often each item was held, and every run. The reports
+folder is not saved in git.
+First report (16 December 2026, 200 runs): 54% extracted, 46% ran out of cards. It
+ended with about 60 coins' worth of loot, 17 of it coins. Of the items held: 642
+common, 450 uncommon, 76 rare, 9 epic, 1 legendary.
+
 ## Open questions
 1. How often should extraction be offered once there are more than two floors?
 2. Are the prep room prices and amounts right, and what other rewards should exist?
@@ -356,14 +454,22 @@ Kris wants it quick and easy for now, to keep testing fast.
 ### 1. Test loot
 Kris plays it and adjusts the pools, rarities and prices.
 
-### 2. Item effects
-Exhaustion effects that reset on a long rest, and lost effects.
+### 2. Test items
+Kris plays with the new items, belts, consumables and the Sell window, and tunes
+values and abilities.
 
 ### 3. Levels and outpost
 - Levels 1 to 3, with a choice of class cards at each new level.
 - The outpost: not planned yet.
 
 ### Later
+Class summaries: for each class, a little lore, a description of its gameplay
+theme, and the kinds of items it prefers. Items will then be matched to classes.
+Deckboxes (idea, not decided): any class can use any deckbox. A deckbox holds X + Y
+cards, where X is the class's number of starting cards and Y grows with rarity
+(the Reclaimer Deckbox is 7 + 1, the Reinforced 7 + 2, and so on). Each class
+might also have its own themed deckbox with a bonus. Waits until there are
+several classes.
 Saving during a run: after every turn, so closing the browser cannot undo a loss.
 Kris wants to come back to this later. More floors with the choice to extract or go deeper, shop and reward floors,
 elements, allies, outpost upgrades, hosting on Cloudflare, and possibly co-op.

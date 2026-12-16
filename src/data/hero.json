@@ -1,4 +1,5 @@
 {
+  "id": "reclaimer",
   "name": "Reclaimer",
   "hp": 12,
   "basicAttack": 2,

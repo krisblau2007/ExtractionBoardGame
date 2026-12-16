@@ -1,19 +1,59 @@
 import debugJson from '../data/debug.json';
 import gearJson from '../data/gear.json';
-import { CARDS, HERO } from './data';
+import { CARDS, HERO, RULES } from './data';
 
 /** The outpost side of the game: the stash, what the hero wears and the cards they own. Pure data, so it can be saved as JSON. */
 
-export type GearKind = 'deckbox' | 'backpack' | 'weapon' | 'shield' | 'held' | 'helmet' | 'body-armour' | 'boots' | 'ring' | 'amulet' | 'sleeve' | 'coins' | 'card';
+export type GearKind =
+  | 'deckbox' | 'backpack' | 'belt' | 'weapon' | 'shield' | 'held' | 'helmet' | 'body-armour' | 'boots' | 'ring' | 'amulet'
+  | 'consumable' | 'trinket' | 'sleeve' | 'coins' | 'card';
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 /** What equipped gear adds to the hero. */
 export type Bonus = 'attack' | 'move' | 'maxHp' | 'restHeal';
+/**
+ * What an ability does. Attack, range and move boosts apply to the hero's next attack or move this turn
+ * (a move already under way gets the extra move at once).
+ */
+export interface AbilityEffect {
+  attack?: number;
+  /** Only for a melee attack. */
+  meleeAttack?: number;
+  /** Only for a ranged attack. */
+  range?: number;
+  /** The next melee attack hits every adjacent enemy. */
+  allAdjacent?: boolean;
+  move?: number;
+  heal?: number;
+  /** Against the attack being made on the hero. */
+  shield?: number;
+  negate?: boolean;
+  /** The attacker's x2 modifier counts as +0. */
+  noCrit?: boolean;
+  clearExposed?: boolean;
+  /** Discarded or lost cards returned to the hand, chosen by the player. */
+  recoverDiscard?: number;
+  recoverLost?: number;
+  /** Restores one spent or lost ability of another item, chosen by the player. */
+  refreshItem?: boolean;
+}
+/**
+ * spent: usable again after a long rest. lost: unusable until restored. consumed: the item is used up
+ * (after `uses` uses). Permanent effects are the gear's own bonus fields instead.
+ */
+export interface Ability { use: 'spent' | 'lost' | 'consumed'; when?: 'attacked'; effect: AbilityEffect; text: string }
+
 export interface Gear extends Partial<Record<Bonus, number>> {
-  id: string; name: string; kind: GearKind; text: string;
+  id: string; name: string; kind: GearKind;
+  text?: string;
+  /** Classes that can equip it. Every class if not given. Rings and amulets fit every class. */
+  classes?: string[];
+  abilities?: Ability[];
+  /** Uses of a consumable before it is gone. 1 if not given. */
+  uses?: number;
+  /** Consumable slots on a belt. */
+  beltSlots?: number;
   /** Sets how often it drops and its default shop price. Common if not given. */
   rarity?: Rarity;
-  /** Shop price, if it differs from its rarity's price. */
-  price?: number;
   /** How many fit in one space, such as 99 coins. */
   stack?: number;
   /** Size in grid cells, before turning. */
@@ -26,8 +66,6 @@ export interface Gear extends Partial<Record<Bonus, number>> {
   twoHanded?: boolean;
   /** The space inside a backpack. */
   grid?: { w: number; h: number };
-  /** Coins a vendor pays for it. Vendors are not built yet, so everything is worth 1 for now. */
-  value?: number;
 }
 export const GEAR: Record<string, Gear> = Object.fromEntries((gearJson as Gear[]).map((g) => [g.id, g]));
 /** Testing aids. Turn them off with "enabled": false in debug.json. */
@@ -50,6 +88,7 @@ export const SLOTS = {
   'ring-2': { name: 'Ring', takes: ['ring'] },
   boots: { name: 'Boots', takes: ['boots'] },
   backpack: { name: 'Backpack', takes: ['backpack'] },
+  belt: { name: 'Belt', takes: ['belt'] },
   deckbox: { name: 'Deckbox', takes: ['deckbox'] },
 } satisfies Record<string, { name: string; takes: GearKind[] }>;
 export type Slot = keyof typeof SLOTS;
@@ -67,7 +106,11 @@ export type Where =
   | { box: string };
 
 /** One item. Found cards are items; class cards are not, since they can never be lost. `count` is for stacks such as coins. */
-export interface Thing { uid: string; gear: string; card?: string; sleeved?: boolean; count?: number; at: Where }
+/** `uses` is how many uses a consumable has left, if it has been used. */
+export interface Thing { uid: string; gear: string; card?: string; sleeved?: boolean; count?: number; uses?: number; at: Where }
+
+/** Uses a consumable has left. */
+export const usesLeft = (t: Thing) => t.uses ?? GEAR[t.gear].uses ?? 1;
 
 export interface Profile {
   version: 1;
@@ -127,6 +170,9 @@ export const inSlot = (p: Profile, slot: Slot) => p.things.find((t) => 'slot' in
 export const inGrid = (p: Profile, grid: string) => p.things.filter((t) => 'grid' in t.at && t.at.grid === grid);
 export const inBox = (p: Profile, box: string) => p.things.filter((t) => 'box' in t.at && t.at.box === box);
 export const bagGrid = (bag: Thing) => `bag:${bag.uid}`;
+export const beltGrid = (belt: Thing) => `belt:${belt.uid}`;
+/** The grid inside an item, if it has one: a backpack's space or a belt's slots. */
+const innerGrid = (t: Thing) => (GEAR[t.gear].grid ? bagGrid(t) : GEAR[t.gear].beltSlots ? beltGrid(t) : null);
 
 /** The cards the hero takes into the dungeon: the chosen class cards, then found cards. */
 export function deck(p: Profile): string[] {
@@ -142,6 +188,10 @@ export function gridSize(p: Profile, grid: string): { w: number; h: number } | n
   if (grid === 'stash') return p.run ? null : STASH_SIZE;
   if (p.grids?.[grid]) return p.grids[grid];
   if (/^pocket-\d+$/.test(grid)) return Number(grid.slice(7)) < POCKETS ? POCKET_SIZE : null;
+  if (grid.startsWith('belt:')) {
+    const belt = thing(p, grid.slice(5));
+    return belt && GEAR[belt.gear].beltSlots ? { w: GEAR[belt.gear].beltSlots!, h: 1 } : null;
+  }
   const bag = grid.startsWith('bag:') ? thing(p, grid.slice(4)) : undefined;
   return bag ? GEAR[bag.gear].grid ?? null : null;
 }
@@ -171,6 +221,7 @@ export function carried(p: Profile, t: Thing): boolean {
   if ('slot' in t.at) return true;
   if ('box' in t.at) return inSlot(p, 'deckbox')?.uid === t.at.box;
   if (t.at.grid.startsWith('bag:')) return inSlot(p, 'backpack')?.uid === t.at.grid.slice(4);
+  if (t.at.grid.startsWith('belt:')) return inSlot(p, 'belt')?.uid === t.at.grid.slice(5);
   return t.at.grid.startsWith('pocket-');
 }
 
@@ -197,6 +248,7 @@ export function findSpace(p: Profile, gear: string, grid: string, ignore?: strin
   if (!size) return null;
   // A backpack never goes inside one.
   if (GEAR[gear].grid && grid.startsWith('bag:')) return null;
+  if (grid.startsWith('belt:') && GEAR[gear].kind !== 'consumable') return null;
   for (const turned of [false, true]) {
     for (let y = 0; y < size.h; y++) {
       for (let x = 0; x < size.w; x++) {
@@ -215,6 +267,7 @@ function roomAt(p: Profile, gear: string, to: { grid: string; x: number; y: numb
   const size = gridSize(p, to.grid);
   if (!size) return 'There is no space there.';
   if (GEAR[gear].grid && to.grid.startsWith('bag:')) return 'A backpack cannot go inside another backpack.';
+  if (to.grid.startsWith('belt:') && GEAR[gear].kind !== 'consumable') return 'Only consumables go on a belt.';
   const f = footprint(gear, to.turned);
   if (to.x < 0 || to.y < 0 || to.x + f.w > size.w || to.y + f.h > size.h) return 'It does not fit there.';
   for (const o of inGrid(p, to.grid)) {
@@ -231,6 +284,7 @@ export function whyNot(p: Profile, uid: string, to: Where): string | null {
   if (!t) return 'That item is gone.';
   const g = GEAR[t.gear];
   if ('grid' in to && to.grid === bagGrid(t)) return 'A backpack cannot go inside itself.';
+  if ('slot' in to && g.classes && !g.classes.includes(HERO.id)) return `Only ${g.classes.join(' and ')} characters can use the ${g.name}.`;
   if (inSlot(p, 'deckbox') === t && !('slot' in to && to.slot === 'deckbox')) {
     return 'You always need a deckbox. To change it, drop another deckbox on this slot.';
   }
@@ -279,10 +333,10 @@ function slotPlan(p: Profile, t: Thing, slot: Slot): string | [Thing, Where][] {
     const free = (at: Where) => { q = { ...q, things: q.things.map((o) => (o.uid === d.uid ? { ...o, at } : o)) }; moves.push([d, at]); };
     // Out of the way first, so it is not in its own way.
     q = { ...q, things: q.things.map((o) => (o.uid === d.uid ? { ...o, at: { box: '' } } : o)) };
-    if ('grid' in from && from.grid !== bagGrid(d) && !roomAt(q, d.gear, from, d.uid)) free(from);
+    if ('grid' in from && from.grid !== innerGrid(d) && !roomAt(q, d.gear, from, d.uid)) free(from);
     else if ('slot' in from && takes(from.slot, d.gear) && !inSlot(q, from.slot)) free(from);
     else {
-      const spot = findSpaceIn(q, d.gear, spillGrids(q).filter((g) => g !== bagGrid(d)), d.uid);
+      const spot = findSpaceIn(q, d.gear, spillGrids(q).filter((g) => g !== innerGrid(d)), d.uid);
       if (!spot) return noRoomIn(p, GEAR[d.gear].name);
       free(spot);
     }
@@ -338,7 +392,7 @@ export function stow(prev: Profile, uid: string, grids: string[]): Profile {
   if (!t) throw new Error('That item is gone.');
   if (inSlot(p, 'deckbox') === t) throw new Error('You always need a deckbox. To change it, drop another deckbox on this slot.');
   const name = fullName(t);
-  const targets = grids.filter((g) => g !== bagGrid(t) && g !== gridOf(t.at));
+  const targets = grids.filter((g) => g !== innerGrid(t) && g !== gridOf(t.at));
   const before = countOf(t);
   if (GEAR[t.gear].stack) {
     for (const o of targets.flatMap((g) => inGrid(p, g))) {
@@ -410,6 +464,7 @@ export function toggleClassCard(prev: Profile, card: string): Profile {
 const KIND_NAMES: Record<GearKind, string> = {
   deckbox: 'Deckbox', backpack: 'Backpack', weapon: 'One-handed weapon', shield: 'Shield (one hand)', held: 'Held item (one hand)',
   helmet: 'Helmet', 'body-armour': 'Body armour', boots: 'Boots', ring: 'Ring', amulet: 'Amulet', sleeve: 'Sleeve', coins: 'Coins', card: 'Found card',
+  belt: 'Belt', consumable: 'Consumable (used from a belt)', trinket: 'Trinket (sell it)',
 };
 
 /** The full name of a thing, as shown in its tooltip. */
@@ -423,8 +478,85 @@ export function typeName(t: Thing): string {
   return KIND_NAMES[g.kind];
 }
 
-/** Coins a vendor would pay for it. */
-export const vendorValue = (t: Thing) => GEAR[t.gear].value ?? 1;
+type RarityRule = { weight: number; valuePerSpace: number };
+const RARITY_RULES = RULES.rarities as Record<Rarity, RarityRule>;
+const rarityOfThing = (gear: string, card?: string) => ((card ? CARDS[card].rarity : GEAR[gear].rarity) ?? 'common') as Rarity;
+
+/** Coins a vendor pays: spaces taken times the rarity's value per space, twice that for trinkets. Coins are not sold. */
+export function itemValue(gear: string, card?: string): number {
+  const g = GEAR[gear];
+  if (g.kind === 'coins') return 0;
+  return g.w * g.h * RARITY_RULES[rarityOfThing(gear, card)].valuePerSpace * (g.kind === 'trinket' ? RULES.trinketValue : 1);
+}
+/** A partly used consumable is worth its share of uses left: 1 of 3 uses is a third of the value. */
+export const vendorValue = (t: Thing) => Math.round((itemValue(t.gear, t.card) * usesLeft(t)) / (GEAR[t.gear].uses ?? 1));
+
+/** What a shop charges: the sell value times the markup, so buying to sell again never pays. */
+export const shopPrice = (gear: string, card?: string) => itemValue(gear, card) * RULES.shopMarkup;
+
+/** The full text of what an item does, for tooltips and the shop. */
+export function describeGear(gear: string): string[] {
+  const g = GEAR[gear];
+  const lines = (g.abilities ?? []).map((a) => `${a.use === 'consumed' ? (g.uses ?? 1) > 1 ? `${g.uses} uses` : 'Single use' : a.use === 'spent' ? 'Spent' : 'Lost'}: ${a.text}`);
+  if (g.text) lines.push(g.text);
+  if (g.classes) lines.push(`Class: ${g.classes.map((c) => c[0].toUpperCase() + c.slice(1)).join(', ')}`);
+  return lines;
+}
+
+// ---- Selling ------------------------------------------------------------------
+
+/** The grid items are put in to be sold at the stash. */
+export const SELL_GRID = 'sell';
+export const SELL_SIZE = { w: 6, h: 6 };
+
+export function openSell(prev: Profile): Profile {
+  return { ...prev, grids: { ...prev.grids, [SELL_GRID]: SELL_SIZE } };
+}
+
+/** Why this item cannot be sold, or null if it can. */
+export function whyNotSell(p: Profile, t: Thing): string | null {
+  const g = GEAR[t.gear];
+  if (g.starter) return 'Your starting deckbox cannot be sold.';
+  if (g.kind === 'coins') return 'Coins are already money.';
+  const inner = innerGrid(t);
+  if ((inner && inGrid(p, inner).length) || inBox(p, t.uid).length) return `Empty the ${g.name} first.`;
+  return null;
+}
+
+export const sellTotal = (p: Profile) => inGrid(p, SELL_GRID).reduce((sum, t) => sum + vendorValue(t), 0);
+
+/** Sells everything in the sell grid, putting the coins in the stash. Throws if the stash has no room for them. */
+export function sell(prev: Profile): Profile {
+  const p = structuredClone(prev);
+  const selling = inGrid(p, SELL_GRID);
+  for (const t of selling) {
+    const why = whyNotSell(p, t);
+    if (why) throw new Error(why);
+  }
+  let total = sellTotal(p);
+  p.things = p.things.filter((t) => !selling.includes(t));
+  for (const stack of inGrid(p, 'stash').filter((t) => t.gear === 'coins')) {
+    const n = Math.min(total, stackMax('coins') - countOf(stack));
+    stack.count = countOf(stack) + n;
+    total -= n;
+  }
+  while (total > 0) {
+    const at = findSpace(p, 'coins', 'stash');
+    if (!at) throw new Error('There is no room in the stash for the coins.');
+    const n = Math.min(total, stackMax('coins'));
+    create(p, 'coins', at, { count: n });
+    total -= n;
+  }
+  return p;
+}
+
+/** Closes the sell window, putting anything still in it back in the stash. Throws if the stash has no room. */
+export function closeSell(prev: Profile): Profile {
+  let p = structuredClone(prev);
+  for (const t of inGrid(p, SELL_GRID)) p = stow(p, t.uid, ['stash']);
+  const { [SELL_GRID]: _, ...rest } = p.grids ?? {};
+  return { ...p, grids: rest };
+}
 
 export function cardSummary(id: string): string {
   const c = CARDS[id];

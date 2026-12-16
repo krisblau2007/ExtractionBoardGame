@@ -8,7 +8,9 @@
       { "itemKind": "boots", "likeliness": 1 },
       { "itemKind": "ring", "likeliness": 1 },
       { "itemKind": "backpack", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 }
+      { "itemKind": "sleeve", "likeliness": 1 },
+      { "itemKind": "consumable", "likeliness": 1 },
+      { "itemKind": "trinket", "likeliness": 1 }
     ],
     "cards": []
   },
@@ -21,7 +23,9 @@
       { "itemKind": "ring", "likeliness": 1 },
       { "itemKind": "held", "likeliness": 1 },
       { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "card", "likeliness": 1 }
+      { "itemKind": "card", "likeliness": 1 },
+      { "itemKind": "consumable", "likeliness": 1 },
+      { "itemKind": "trinket", "likeliness": 1 }
     ],
     "cards": ["stalwart-stance", "reckless-charge"]
   },
@@ -30,7 +34,10 @@
     "loot": [
       { "itemKind": "ring", "likeliness": 1 },
       { "itemKind": "held", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 }
+      { "itemKind": "sleeve", "likeliness": 1 },
+      { "itemKind": "belt", "likeliness": 1 },
+      { "itemKind": "consumable", "likeliness": 1 },
+      { "itemKind": "trinket", "likeliness": 1 }
     ],
     "cards": []
   },
@@ -45,7 +52,10 @@
       { "itemKind": "backpack", "likeliness": 1 },
       { "itemKind": "deckbox", "likeliness": 1 },
       { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "card", "likeliness": 1 }
+      { "itemKind": "card", "likeliness": 1 },
+      { "itemKind": "belt", "likeliness": 1 },
+      { "itemKind": "consumable", "likeliness": 1 },
+      { "itemKind": "trinket", "likeliness": 1 }
     ],
     "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
   },
@@ -59,7 +69,9 @@
       { "itemKind": "backpack", "likeliness": 1 },
       { "itemKind": "deckbox", "likeliness": 1 },
       { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "card", "likeliness": 1 }
+      { "itemKind": "card", "likeliness": 1 },
+      { "itemKind": "belt", "likeliness": 1 },
+      { "itemKind": "consumable", "likeliness": 1 }
     ],
     "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
   }

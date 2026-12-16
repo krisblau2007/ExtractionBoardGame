@@ -5,9 +5,9 @@ import { priceOf, rollPool, type Drop } from './loot';
 import { pick, shuffle } from './rng';
 import {
   carryGrids, countIn, countOf, create, deck as deckOf, DEBUG, displaced, findSpace, findSpaceIn, gearBonus, GEAR, gridOf, inGrid, inSlot,
-  applySleeve, move as moveThing, newProfile, removeSleeve, packForRun, stow, thing, whyNot as stashWhyNot, whyNotSleeve, type Bonus, type Profile, type Where,
+  applySleeve, beltGrid, usesLeft, move as moveThing, newProfile, removeSleeve, SLOTS, packForRun, stow, thing, whyNot as stashWhyNot, whyNotSleeve, type Ability, type Slot, type Thing, type Bonus, type Profile, type Where,
 } from './stash';
-import type { Action, AttackHalf, EffectKind, EnemyAction, EnemyType, GameState, LootContainer, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
+import type { Action, AttackHalf, Boost, EffectKind, EnemyAction, EnemyType, GameState, LootContainer, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
 
 /** `kit` is what the hero carries, from `packForRun`. The cards in its deckbox become the starting hand. */
 export function newRun(seed: number, kit: Profile = packForRun(newProfile())): GameState {
@@ -24,6 +24,7 @@ export function newRun(seed: number, kit: Profile = packForRun(newProfile())): G
     enemyMods: { draw: [], discard: [], reshuffle: false },
     enemyDecks: {}, enemyActions: {},
     acting: null, queue: [], then: null, incoming: null, log: [], events: [],
+    itemUse: {}, boost: noBoost(),
   };
   addToHand(s, ...deckOf(inv));
   s.heroMods.draw = shuffle(s, MODIFIERS);
@@ -94,6 +95,7 @@ export function apply(prev: GameState, action: Action): GameState {
     case 'lookAt': lookAt(s, action.at); break;
     case 'sleeveCard': sleeveCard(s, action.sleeve, action.card); break;
     case 'unsleeveCard': unsleeveCard(s, action.card); break;
+    case 'useItem': useItem(s, action.uid, action.ability, action.picks ?? []); break;
     case 'useShrine': useShrine(s, action.recover); break;
     case 'buyHealing': buyHealing(s); break;
     case 'buyCard': buyCard(s, action.card); break;
@@ -112,22 +114,33 @@ export const negates = (s: GameState, lose: string[]) =>
   (lose.length === 1 && s.hand.includes(lose[0])) ||
   (lose.length === 2 && lose[0] !== lose[1] && lose.every((c) => s.discard.includes(c)));
 
-const canNegate = (s: GameState) => s.hand.length >= 1 || s.discard.length >= 2;
+export const canNegate = (s: GameState) => s.hand.length >= 1 || s.discard.length >= 2;
 
 export const canDescend = (s: GameState) => s.phase === 'act' && tileAt(s, s.hero.at)?.kind === 'stairs';
 
 export const canExtract = (s: GameState) => s.phase === 'act' && tileAt(s, s.hero.at)?.kind === 'extraction';
 
-export const attackHalf = (s: GameState, basic: boolean): AttackHalf =>
-  boosted(basic ? { amount: HERO.basicAttack, range: 1 } : CARDS[s.active!].attack!, itemBonus(s, 'attack'));
+/** The attack about to be made, with bonuses from gear and boosts from items used this turn. */
+export function attackHalf(s: GameState, basic: boolean): AttackHalf {
+  const half = boosted(basic ? { amount: HERO.basicAttack, range: 1 } : CARDS[s.active!].attack!, itemBonus(s, 'attack'));
+  const b = s.boost ?? noBoost();
+  const melee = half.range <= 1;
+  return { ...half, amount: half.amount + (melee ? b.meleeAttack : 0), range: half.range + (melee ? 0 : b.range), all: half.all || (melee && b.allAdjacent) };
+}
 
 export const moveHalf = (s: GameState, basic: boolean): MoveHalf =>
   boosted(basic ? { amount: HERO.basicMove } : CARDS[s.active!].move, itemBonus(s, 'move'));
 
 export const boosted = <T extends { amount: number }>(half: T, bonus: number): T => ({ ...half, amount: half.amount + bonus });
 
-/** Total bonus from equipped gear. Takes anything with an inventory, so the stash can show boosted cards too. */
-export const itemBonus = (s: { inv?: Profile }, stat: Bonus) => (s.inv ? gearBonus(s.inv, stat) : 0);
+/**
+ * Total bonus from equipped gear, plus attack and move boosts from items used this turn. Takes anything
+ * with an inventory, so the stash can show boosted cards too.
+ */
+export const itemBonus = (s: { inv?: Profile; boost?: Boost }, stat: Bonus) =>
+  (s.inv ? gearBonus(s.inv, stat) : 0) + (stat === 'attack' ? s.boost?.attack ?? 0 : stat === 'move' ? s.boost?.move ?? 0 : 0);
+
+export const noBoost = (): Boost => ({ attack: 0, meleeAttack: 0, range: 0, allAdjacent: false, move: 0 });
 
 /** Coins in the backpack and pockets. Coins in a loot container are not the hero's yet. */
 export const coins = (s: GameState) => countIn(s.inv, carryGrids(s.inv), 'coins');
@@ -231,6 +244,7 @@ function heroAttack(s: GameState, basic: boolean, target: string | null) {
   else need(chosen, 'That enemy is out of reach.');
   s.usedAttack = true;
   s.moving = null;
+  s.boost = { ...noBoost(), move: s.boost.move };
   useHalf(s, half);
   if (!chosen) return;
   for (const e of half.all ? inRange : [chosen]) {
@@ -258,6 +272,7 @@ function heroMove(s: GameState, basic: boolean, to: Hex) {
   if (fresh) need(!s.usedMove, 'You have already moved this turn.');
   const half = fresh ? moveHalf(s, basic) : null;
   const budget = s.moving ?? { left: half!.amount, jump: !!half!.jump };
+  if (fresh) s.boost.move = 0;
   const stay = same(to, s.hero.at);
   const route = heroReach(s, budget.left, budget.jump).get(key(to));
   need(stay ? fresh && (half!.heal || half!.shield) : route, 'You cannot move there.');
@@ -347,6 +362,7 @@ function finishCard(s: GameState): string {
   s.activeLost = false;
   s.usedAttack = s.usedMove = false;
   s.moving = null;
+  s.boost = noBoost();
   endUnitTurn(s, s.hero);
   return id;
 }
@@ -582,6 +598,117 @@ function rerollLoot(s: GameState, id: string) {
 }
 
 /** Keeps the hand, health and containers in step with the inventory after the player changes it. */
+// ---- Item abilities ---------------------------------------------------------
+
+/** Items whose abilities can be used: equipped gear, and consumables on the equipped belt. */
+export function readyItems(s: GameState): Thing[] {
+  const worn = (Object.keys(SLOTS) as Slot[]).map((slot) => inSlot(s.inv, slot)).filter((t): t is Thing => !!t && !!GEAR[t.gear].abilities);
+  const belt = inSlot(s.inv, 'belt');
+  return [...worn, ...(belt ? inGrid(s.inv, beltGrid(belt)) : [])];
+}
+
+/** Whether an item's ability has been spent or lost this run. */
+export const abilityState = (s: GameState, uid: string, i: number) => s.itemUse[`${uid}:${i}`] ?? null;
+
+/** How many cards or abilities the player must choose to use this ability, and from where. */
+export function picksFor(s: GameState, a: Ability): { from: 'discard' | 'lost' | 'items'; count: number } | null {
+  const e = a.effect;
+  if (e.recoverDiscard) return { from: 'discard', count: Math.min(e.recoverDiscard, s.discard.length) };
+  if (e.recoverLost) return { from: 'lost', count: Math.min(e.recoverLost, s.lost.length) };
+  if (e.refreshItem) return { from: 'items', count: 1 };
+  return null;
+}
+
+/** Abilities that can be used against the attack being made on the hero now. */
+export const reactions = (s: GameState) =>
+  readyItems(s).flatMap((t) => (GEAR[t.gear].abilities ?? []).map((a, i) => ({ t, a, i }))).filter(({ t, a, i }) => a.when === 'attacked' && !whyNotUseItem(s, t.uid, i));
+
+/** Why the hero cannot use this ability now, or null if they can. `picks` are checked only when given. */
+export function whyNotUseItem(s: GameState, uid: string, i: number, picks?: string[]): string | null {
+  const t = thing(s.inv, uid);
+  if (!t) return 'That item is gone.';
+  const g = GEAR[t.gear];
+  if (!readyItems(s).includes(t)) return g.kind === 'consumable' ? 'Put it on your belt to use it.' : 'Equip it to use it.';
+  const a = g.abilities?.[i];
+  if (!a) return 'That item has no such ability.';
+  const state = abilityState(s, uid, i);
+  if (state === 'spent') return 'Spent. A long rest refreshes it.';
+  if (state === 'lost') return 'Lost until something restores it.';
+  const e = a.effect;
+  if (a.when === 'attacked') {
+    if (s.phase !== 'defend' || !s.incoming) return 'Only when you are attacked.';
+    if (e.noCrit && s.incoming.mod !== 'x2') return 'Only against an attack with a x2 modifier.';
+    if ((e.shield || e.negate) && s.incoming.damage === 0) return 'The attack already deals no damage.';
+  } else if (s.phase !== 'choose' && s.phase !== 'act') return 'Only on your turn.';
+  if (e.attack || e.meleeAttack || e.range || e.allAdjacent) {
+    if (s.phase !== 'act') return 'Play a card first. It boosts your next attack.';
+    if (s.usedAttack) return 'You have already attacked this turn.';
+    if (!CARDS[s.active!].attack) return 'This card has no attack.';
+    // A range boost needs a ranged attack, and the basic attack is melee.
+    if (e.range && attackHalf(s, false).range <= 1) return 'Only for a ranged attack.';
+  }
+  if (e.move) {
+    if (s.phase !== 'act') return 'Play a card first. It boosts your next move.';
+    if (s.usedMove && !s.moving) return 'You have already moved this turn.';
+  }
+  if (e.heal && s.hero.hp >= s.hero.maxHp) return 'You are at full health.';
+  if (e.clearExposed && !effectTotal(s.hero, 'exposed')) return 'You are not Exposed.';
+  const need = picksFor(s, a);
+  if (need) {
+    const pool = need.from === 'discard' ? s.discard : need.from === 'lost' ? s.lost : Object.keys(s.itemUse);
+    if (!pool.length) return need.from === 'items' ? 'No item ability is spent or lost.' : `You have no ${need.from === 'discard' ? 'discarded' : 'lost'} cards.`;
+    if (picks && (picks.length !== need.count || new Set(picks).size !== picks.length || !picks.every((p) => pool.includes(p)))) {
+      return need.from === 'items' ? 'Choose a spent or lost item ability.' : `Choose ${need.count} ${need.from === 'discard' ? 'discarded' : 'lost'} card${need.count > 1 ? 's' : ''}.`;
+    }
+  }
+  return null;
+}
+
+function useItem(s: GameState, uid: string, i: number, picks: string[]) {
+  const why = whyNotUseItem(s, uid, i, picks);
+  need(!why, why!);
+  const t = thing(s.inv, uid)!;
+  const g = GEAR[t.gear];
+  const a = g.abilities![i];
+  const e = a.effect;
+  if (a.use === 'consumed') {
+    const left = usesLeft(t) - 1;
+    if (left > 0) t.uses = left;
+    else {
+      s.inv.things = s.inv.things.filter((x) => x.uid !== uid);
+    }
+  } else s.itemUse[`${uid}:${i}`] = a.use;
+  say(s, `You use ${g.name}: ${a.text}`);
+
+  const b = s.boost;
+  b.attack += e.attack ?? 0;
+  b.meleeAttack += e.meleeAttack ?? 0;
+  b.range += e.range ?? 0;
+  b.allAdjacent ||= !!e.allAdjacent;
+  if (e.move) {
+    if (s.moving) s.moving.left += e.move;
+    else b.move += e.move;
+  }
+  if (e.heal) heal(s, e.heal);
+  if (e.clearExposed) {
+    s.hero.effects = s.hero.effects.filter((x) => x.kind !== 'exposed');
+    s.events.push({ t: 'effects', id: 'hero', effects: structuredClone(s.hero.effects) });
+  }
+  const hit = s.incoming;
+  if (hit && a.when === 'attacked') {
+    if (e.noCrit) hit.mod = '0';
+    hit.shielded += e.shield ?? 0;
+    hit.negated ||= !!e.negate;
+    hit.damage = hit.negated ? 0 : Math.max(0, damageTo(s.hero, modified(hit.base, hit.mod), hit.mod) - hit.shielded);
+  }
+  if (e.recoverDiscard) {
+    s.discard = s.discard.filter((c) => !picks.includes(c));
+    addToHand(s, ...picks);
+  }
+  if (e.recoverLost) for (const c of picks) recoverLost(s, c);
+  if (e.refreshItem) delete s.itemUse[picks[0]];
+}
+
 /** Marks a prep room object as looked at, so leaving does not warn about it. */
 function lookAt(s: GameState, k: string) {
   need(canUse(s, k), 'Move next to it first.');
@@ -705,10 +832,13 @@ function runQueue(s: GameState) {
     const adjacent = type.range > 1 && distance(e.at, s.hero.at) === 1;
     const { amount, mod } = resolve(s, s.enemyMods, attack, adjacent);
     const damage = damageTo(s.hero, amount, mod);
-    s.incoming = { from: e.id, damage, mod };
-    if (damage > 0 && canNegate(s)) {
+    s.incoming = { from: e.id, base: attack, mod, damage, shielded: 0, negated: false };
+    // The player is asked when they could negate the attack, or have an item to use against it.
+    if (damage > 0) {
+      const was = s.phase;
       s.phase = 'defend';
-      return;
+      if (canNegate(s) || reactions(s).length) return;
+      s.phase = was;
     }
     takeHit(s);
     if (!alive(s)) return;
@@ -724,6 +854,7 @@ function runQueue(s: GameState) {
     s.events.push({ t: 'turn', who: 'hero' });
     recover(s);
     heal(s, longRestHeal(s));
+    for (const [k, use] of Object.entries(s.itemUse)) if (use === 'spent') delete s.itemUse[k];
     endUnitTurn(s, s.hero);
     endRound(s);
   }

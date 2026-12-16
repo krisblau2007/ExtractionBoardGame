@@ -1,11 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { canSee, heroReach, inReach } from '../src/engine/board';
 import { CARDS, FLOORS, FREE_MOVE, HERO, MODIFIERS, REWARDS } from '../src/engine/data';
-import { apply, attackHalf, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
+import { abilityState, apply, attackHalf, reactions, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
 import { carryGrids, create, inGrid, newProfile, packForRun, type Slot } from '../src/engine/stash';
 import { distance, key, neighbors, parseKey, round, same, type Hex } from '../src/engine/hex';
 import type { Action, GameState, ObjectKind, Unit } from '../src/engine/types';
 import { playRun } from './bot';
+import { priceOf } from '../src/engine/loot';
 
 /** An open, empty 11-by-11 board with the hero in the middle. */
 function arena(edit: (s: GameState) => void = () => {}): GameState {
@@ -214,7 +215,8 @@ describe('prep rooms', () => {
   });
 
   it('have a shop that sells each item once, into the backpack', () => {
-    const s = beside(arrive('shop', (a) => { giveCoins(a, 10); equip(a, 'satchel', 'backpack'); }), 'shop');
+    const price = priceOf({ gear: 'honed-edge' });
+    const s = beside(arrive('shop', (a) => { giveCoins(a, price); equip(a, 'satchel', 'backpack'); }), 'shop');
     const t = apply(s, { type: 'buyItem', index: 0 });
     expect(coins(t)).toBe(0);
     expect(t.inv.things.find((i) => i.gear === 'honed-edge')!.at).toMatchObject({ grid: expect.stringMatching(/^bag:/) });
@@ -222,7 +224,7 @@ describe('prep rooms', () => {
     expect(() => apply(t, { type: 'buyItem', index: 1 })).toThrow('afford');
     expect(() => apply(s, { type: 'buyItem', index: 5 })).toThrow('not for sale');
     // Without a backpack the sword does not fit in a pocket, and nothing is paid.
-    const poor = beside(arrive('shop', (a) => giveCoins(a, 10)), 'shop');
+    const poor = beside(arrive('shop', (a) => giveCoins(a, price)), 'shop');
     expect(() => apply(poor, { type: 'buyItem', index: 0 })).toThrow('no room');
   });
 
@@ -251,16 +253,64 @@ describe('prep rooms', () => {
 });
 
 describe('items', () => {
-  it('add to attacks, moves and long rests while equipped', () => {
-    let s = arena((a) => {
-      equip(a, 'honed-edge', 'hand-1'); equip(a, 'servo-greaves', 'boots'); equip(a, 'field-kit', 'hand-2');
-      a.hero.hp = 5; a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow'];
-    });
-    s = run(s, { type: 'longRest', lose: 'arc-crossbow' });
-    expect(s.hero.hp).toBe(5 + HERO.longRestHeal + 2);
+  const uidOf = (s: GameState, gear: string) => s.inv.things.find((t) => t.gear === gear)!.uid;
+
+  it('boost the next attack or move once, and spent abilities come back on a long rest', () => {
+    let s = arena((a) => { equip(a, 'honed-edge', 'hand-1'); equip(a, 'servo-greaves', 'boots'); });
+    const edge = uidOf(s, 'honed-edge');
+    expect(() => apply(s, { type: 'useItem', uid: edge, ability: 0 })).toThrow('Play a card first');
     s = run(s, { type: 'playCard', card: 'rivet-lance' });
-    expect([attackHalf(s, false).amount, attackHalf(s, true).amount, moveHalf(s, false).amount]).toEqual([4, 3, 4]);
-    expect(CARDS['rivet-lance'].attack!.amount).toBe(3);
+    // Servo Greaves are permanent: always +1 move.
+    expect(moveHalf(s, false).amount).toBe(CARDS['rivet-lance'].move!.amount + 1);
+    s = apply(s, { type: 'useItem', uid: edge, ability: 0 });
+    expect(attackHalf(s, false).amount).toBe(CARDS['rivet-lance'].attack!.amount + 2);
+    expect(abilityState(s, edge, 0)).toBe('spent');
+    expect(() => apply(s, { type: 'useItem', uid: edge, ability: 0 })).toThrow('Spent');
+    s = run(s, { type: 'endTurn' });
+    expect(abilityState(s, edge, 0)).toBe('spent');
+    s.hand = []; s.discard = ['rivet-lance', 'arc-crossbow'];
+    s = run(s, { type: 'longRest', lose: 'arc-crossbow' });
+    expect(abilityState(s, edge, 0)).toBeNull();
+  });
+
+  it('use lost abilities once, until something restores them', () => {
+    let s = arena((a) => {
+      equip(a, 'field-kit', 'hand-2');
+      const belt = equip(a, 'rope-belt', 'belt');
+      create(a.inv, 'tinkers-oil', { grid: `belt:${belt.uid}`, x: 0, y: 0, turned: false });
+      a.hero.hp = 4;
+    });
+    const kit = uidOf(s, 'field-kit');
+    s = apply(s, { type: 'useItem', uid: kit, ability: 0 });
+    expect([s.hero.hp, abilityState(s, kit, 0)]).toEqual([7, 'lost']);
+    s = apply(s, { type: 'useItem', uid: uidOf(s, 'tinkers-oil'), ability: 0, picks: [`${kit}:0`] });
+    expect(abilityState(s, kit, 0)).toBeNull();
+    expect(s.inv.things.some((t) => t.gear === 'tinkers-oil')).toBe(false);
+  });
+
+  it('use consumables only from the belt, and some have several uses', () => {
+    let s = arena((a) => {
+      const belt = equip(a, 'leather-belt', 'belt');
+      create(a.inv, 'field-medkit', { grid: `belt:${belt.uid}`, x: 0, y: 0, turned: false });
+      create(a.inv, 'bandage', { grid: 'pocket-0', x: 0, y: 0, turned: false });
+      a.hero.hp = 1;
+    });
+    expect(() => apply(s, { type: 'useItem', uid: uidOf(s, 'bandage'), ability: 0 })).toThrow('belt');
+    const kit = uidOf(s, 'field-medkit');
+    s = apply(s, { type: 'useItem', uid: kit, ability: 0 });
+    s = apply(s, { type: 'useItem', uid: kit, ability: 0 });
+    expect(s.hero.hp).toBe(7);
+    s.hero.hp = 1;
+    s = apply(s, { type: 'useItem', uid: kit, ability: 0 });
+    expect(s.hero.hp).toBe(4);
+    expect(s.inv.things.some((t) => t.uid === kit)).toBe(false);
+  });
+
+  it('let only consumables go on the belt', () => {
+    const s = arena((a) => { equip(a, 'rope-belt', 'belt'); });
+    const t = create(s.inv, 'brass-cog', { grid: 'pocket-0', x: 0, y: 0, turned: false });
+    const belt = s.inv.things.find((x) => x.gear === 'rope-belt')!;
+    expect(() => apply(s, { type: 'moveItem', uid: t.uid, to: { grid: `belt:${belt.uid}`, x: 0, y: 0, turned: false } })).toThrow('consumables');
   });
 
   it('do nothing while carried in the backpack', () => {
@@ -273,7 +323,7 @@ describe('items', () => {
 
   it('add health from the start of a run when worn into it', () => {
     const kit = packForRun(newProfile());
-    create(kit, 'plated-vest', { slot: 'body' });
+    create(kit, 'bastion-plate', { slot: 'body' });
     expect(newRun(1, kit).hero).toMatchObject({ hp: HERO.hp + 3, maxHp: HERO.hp + 3 });
   });
 });
@@ -494,6 +544,18 @@ describe('negating attacks', () => {
       expect(() => apply(s, { type: 'defend', lose })).toThrow();
     }
     expect(apply(s, { type: 'defend', lose: [] }).hero.hp).toBe(HERO.hp - 2);
+  });
+
+  it('offers items that work when attacked, even without cards to negate with', () => {
+    let s = attacked((a) => { equip(a, 'buckler', 'hand-2'); a.discard = ['arc-crossbow']; a.hand = ['rivet-lance']; });
+    expect([s.phase, reactions(s).length]).toEqual(['defend', 1]);
+    const buckler = s.inv.things.find((t) => t.gear === 'buckler')!.uid;
+    s = apply(s, { type: 'useItem', uid: buckler, ability: 0 });
+    expect(s.incoming!.damage).toBe(1);
+    expect(() => apply(s, { type: 'useItem', uid: buckler, ability: 0 })).toThrow('Spent');
+    // The second husk's attack is taken in full: the buckler is spent.
+    s = run(s, { type: 'defend', lose: [] });
+    expect([s.phase, s.hero.hp]).toEqual(['choose', HERO.hp - 1 - 2]);
   });
 
   it('does not ask about misses, or when there are not enough cards', () => {

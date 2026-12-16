@@ -5,11 +5,12 @@ import { capacity, deck, DEBUG, GEAR, gridSize, inBox, inSlot, thing } from '../
 import type { Action, GameState } from '../engine/types';
 import { CardFace } from './CardFace';
 import { Carried, Equipment, FoundCard, GridBox, useInventory, type Rules } from './Inventory';
+import { ItemSummary, itemStatus } from './Items';
 
-/** Equipment 6 cells, pockets and backpack 5, the container up to 6; equipment is 11 cells tall plus the deckbox row. */
+/** Equipment 6 cells, pockets and backpack 5, the container up to 6; pockets, belt, backpack slot and backpack are 11 cells tall. */
 function fitCell(containerW: number): number {
   const across = (innerWidth * 0.96 - 190) / (6 + 5 + Math.max(containerW, 7.5));
-  const down = (innerHeight * 0.94 - 300) / 11;
+  const down = (innerHeight * 0.94 - 360) / 11;
   return Math.floor(Math.max(22, Math.min(52, across, down)));
 }
 
@@ -57,6 +58,7 @@ export function InventoryWindow({ state, container, busy, act, onClose }: {
     shift(t) {
       if (t.sleeved) run({ type: 'unsleeveCard', card: t.uid });
     },
+    status: (t) => itemStatus(state, t),
     hints(t) {
       const inLoot = 'grid' in t.at && t.at.grid.startsWith('loot:');
       return [
@@ -118,6 +120,7 @@ export function InventoryWindow({ state, container, busy, act, onClose }: {
                 {found.map((t) => <FoundCard key={t.uid} view={view} t={t} tag={where(t.card!)} />)}
               </div>
             </section>
+            <ItemSummary state={state} />
           </div>
         </main>
         {overlay}

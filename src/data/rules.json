@@ -4,12 +4,14 @@
   "xpPerKill": 2,
   "failedRunXpShare": 0.5,
   "rarities": {
-    "common": { "weight": 100, "price": 3 },
-    "uncommon": { "weight": 40, "price": 5 },
-    "rare": { "weight": 15, "price": 8 },
-    "epic": { "weight": 5, "price": 12 },
-    "legendary": { "weight": 1, "price": 20 }
+    "common": { "weight": 100, "valuePerSpace": 2 },
+    "uncommon": { "weight": 40, "valuePerSpace": 4 },
+    "rare": { "weight": 15, "valuePerSpace": 8 },
+    "epic": { "weight": 5, "valuePerSpace": 16 },
+    "legendary": { "weight": 1, "valuePerSpace": 32 }
   },
+  "trinketValue": 2,
+  "shopMarkup": 2,
   "lootGrids": { "sack": { "w": 5, "h": 5 }, "cache": { "w": 4, "h": 4 }, "chest": { "w": 6, "h": 6 } },
   "modifierDeck": { "0": 6, "+1": 5, "-1": 5, "+2": 1, "-2": 1, "x2": 1, "miss": 1 }
 }

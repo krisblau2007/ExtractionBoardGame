@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type 
 import { CARDS } from '../engine/data';
 import { rarityOf } from '../engine/loot';
 import {
-  bagGrid, footprint, fullName, GEAR, gridSize, inGrid, inSlot, otherHand, POCKETS, SLOTS, thing, typeName, vendorValue,
+  bagGrid, beltGrid, describeGear, usesLeft, footprint, fullName, GEAR, gridSize, inGrid, inSlot, otherHand, POCKETS, SLOTS, thing, typeName, vendorValue,
   type Profile, type Slot, type Thing, type Where,
 } from '../engine/stash';
 import type { GameState } from '../engine/types';
@@ -35,6 +35,8 @@ export interface Rules {
   shift?(t: Thing, e: ReactPointerEvent): Held | void;
   /** Extra lines for an item's tooltip. */
   hints(t: Thing): string[];
+  /** A short label on an item's tile, such as "Spent" during a run. */
+  status?(t: Thing): string | null;
 }
 
 export interface View {
@@ -46,6 +48,7 @@ export interface View {
   peek: (t: Thing, e: ReactPointerEvent | null) => void;
   /** For card faces, so they show bonuses from equipped gear. */
   cards: GameState;
+  status: (t: Thing) => string | null;
 }
 
 export function useInventory(profile: Profile, cell: number, rules: Rules) {
@@ -106,7 +109,7 @@ export function useInventory(profile: Profile, cell: number, rules: Rules) {
   const heldThing = held && thing(profile, held.uid);
   const peeking = !held && peek ? thing(profile, peek.uid) : undefined;
   const cards = { inv: profile } as unknown as GameState;
-  const view: View = { profile, held, target, ok: !why, pickUp, cell, cards, peek: (t, e) => setPeek(e ? { uid: t.uid, x: e.clientX, y: e.clientY } : null) };
+  const view: View = { profile, held, target, ok: !why, pickUp, cell, cards, status: (t) => rules.status?.(t) ?? null, peek: (t, e) => setPeek(e ? { uid: t.uid, x: e.clientX, y: e.clientY } : null) };
 
   const overlay = (
     <>
@@ -173,7 +176,9 @@ function Tooltip({ t, at, hints, cards }: { t: Thing; at: { x: number; y: number
     g.twoHanded && 'Takes both hand slots.',
     g.capacity && `Holds ${g.capacity} cards.`,
     g.grid && `Holds ${g.grid.w}x${g.grid.h}.`,
-    g.text,
+    g.kind === 'consumable' && (g.uses ?? 1) > 1 && `${usesLeft(t)} of ${g.uses} uses left.`,
+    g.beltSlots && `Holds ${g.beltSlots} consumable${g.beltSlots > 1 ? 's' : ''}.`,
+    ...describeGear(t.gear),
   ].filter(Boolean) as string[];
   const rarity = g.kind === 'coins' ? null : rarityOf({ gear: t.gear, card: t.card });
   return (
@@ -214,7 +219,7 @@ export function GridBox({ view, grid }: { view: View; grid: string }) {
           <div key={t.uid} className={`item ${held?.uid === t.uid ? 'lifted' : ''} ${sleeveTarget(view, t)}`} data-thing={t.uid}
             style={{ left: t.at.x * cell, top: t.at.y * cell, width: f.w * cell, height: f.h * cell }}
             onPointerDown={(e) => { view.peek(t, null); pickUp(e, t); }} {...hover(view, t)}>
-            <ItemTile t={t} turned={t.at.turned} cell={cell} />
+            <ItemTile t={t} turned={t.at.turned} cell={cell} status={view.status(t)} />
           </div>
         );
       })}
@@ -238,7 +243,7 @@ export function SlotBox({ view, slot, size }: { view: View; slot: Slot; size: { 
       <div className={`slot ${aimed ? (ok ? 'ok' : 'bad') : ''} ${blockedBy ? 'blocked' : ''}`} data-drop={`slot:${slot}`} style={{ width: size.w * cell, height: size.h * cell }}>
         {t
           ? <div className={`item ${held?.uid === t.uid ? 'lifted' : ''}`} style={{ inset: 0 }} data-thing={t.uid} onPointerDown={(e) => { view.peek(t, null); pickUp(e, t); }} {...hover(view, t)}>
-              <ItemTile t={t} turned={false} cell={cell} fill />
+              <ItemTile t={t} turned={false} cell={cell} fill status={view.status(t)} />
             </div>
           : blockedBy ? <em>Used by the two-handed {blockedBy}</em> : size.w * size.h > 1 && <em>Empty</em>}
       </div>
@@ -247,20 +252,24 @@ export function SlotBox({ view, slot, size }: { view: View; slot: Slot; size: { 
 }
 
 /** `fill` sizes the tile to its slot rather than to the item. Words too long for the tile are cut short with "…". */
-export function ItemTile({ t, turned, cell, fill }: { t: Thing; turned: boolean; cell: number; fill?: boolean }) {
+export function ItemTile({ t, turned, cell, fill, status }: { t: Thing; turned: boolean; cell: number; fill?: boolean; status?: string | null }) {
   const g = GEAR[t.gear];
   const f = footprint(t, turned);
   const rarity = g.kind === 'coins' ? 'coins' : rarityOf({ gear: t.gear, card: t.card });
+  // Uses left show everywhere; spent and lost only during a run, through `status`.
+  const label = status ?? (g.kind === 'consumable' && (g.uses ?? 1) > 1 ? `${usesLeft(t)}/${g.uses}` : null);
+  const used = status === 'Spent' || status === 'Lost' || status === 'Used';
   return (
-    <div className={`tile kind-${g.kind} rarity-${rarity} ${t.sleeved ? 'sleeved' : ''}`} style={fill ? { width: '100%', height: '100%' } : { width: f.w * cell, height: f.h * cell }}>
+    <div className={`tile kind-${g.kind} rarity-${rarity} ${t.sleeved ? 'sleeved' : ''} ${used ? 'used' : ''}`} style={fill ? { width: '100%', height: '100%' } : { width: f.w * cell, height: f.h * cell }}>
       <span className="name">{fullName(t).split(' ').map((word, i) => <span key={i}>{word}</span>)}</span>
       {g.kind === 'deckbox' && <small>{g.capacity} cards</small>}
       {g.twoHanded && <small className="two-handed">Two-handed</small>}
+      {label && <small className="status">{label}</small>}
     </div>
   );
 }
 
-/** The equipment slots, laid out like a body, with the backpack and deckbox slots below. */
+/** The equipment slots, laid out like a body: a ring on each side of the boots, the belt between the hands, the deckbox top right. The backpack slot is with the pockets. */
 export function Equipment({ view }: { view: View }) {
   return (
     <section className="loadout" aria-label="Equipment">
@@ -271,15 +280,11 @@ export function Equipment({ view }: { view: View }) {
         <div style={{ gridArea: 'hand1' }}><SlotBox view={view} slot="hand-1" size={{ w: 2, h: 4 }} /></div>
         <div style={{ gridArea: 'body' }}><SlotBox view={view} slot="body" size={{ w: 2, h: 3 }} /></div>
         <div style={{ gridArea: 'hand2' }}><SlotBox view={view} slot="hand-2" size={{ w: 2, h: 4 }} /></div>
-        <div style={{ gridArea: 'rings' }} className="rings">
-          <SlotBox view={view} slot="ring-1" size={{ w: 1, h: 1 }} />
-          <SlotBox view={view} slot="ring-2" size={{ w: 1, h: 1 }} />
-        </div>
+        <div style={{ gridArea: 'ring1' }} className="ring left"><SlotBox view={view} slot="ring-1" size={{ w: 1, h: 1 }} /></div>
+        <div style={{ gridArea: 'ring2' }} className="ring right"><SlotBox view={view} slot="ring-2" size={{ w: 1, h: 1 }} /></div>
+        <div style={{ gridArea: 'belt' }}><SlotBox view={view} slot="belt" size={{ w: 2, h: 1 }} /></div>
         <div style={{ gridArea: 'boots' }}><SlotBox view={view} slot="boots" size={{ w: 2, h: 2 }} /></div>
-      </div>
-      <div className="slots">
-        <SlotBox view={view} slot="backpack" size={{ w: 3, h: 3 }} />
-        <SlotBox view={view} slot="deckbox" size={{ w: 1, h: 2 }} />
+        <div style={{ gridArea: 'deckbox' }}><SlotBox view={view} slot="deckbox" size={{ w: 1, h: 2 }} /></div>
       </div>
     </section>
   );
@@ -288,12 +293,16 @@ export function Equipment({ view }: { view: View }) {
 /** The pockets and the inside of the equipped backpack. */
 export function Carried({ view, children }: { view: View; children?: ReactNode }) {
   const bag = inSlot(view.profile, 'backpack');
+  const belt = inSlot(view.profile, 'belt');
   return (
     <section className="carried" aria-label="Pockets and backpack">
       <h2>Pockets</h2>
       <div className="pockets">
         {Array.from({ length: POCKETS }, (_, i) => <GridBox key={i} view={view} grid={`pocket-${i}`} />)}
       </div>
+      {belt && <><h2>{GEAR[belt.gear].name}</h2><GridBox view={view} grid={beltGrid(belt)} /></>}
+      <h2>Backpack</h2>
+      <SlotBox view={view} slot="backpack" size={{ w: 2, h: 2 }} />
       {bag
         ? <><h2>{GEAR[bag.gear].name}</h2><GridBox view={view} grid={bagGrid(bag)} /></>
         : <p className="dim">No backpack equipped.</p>}

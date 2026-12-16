@@ -1,8 +1,9 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { CARDS } from '../engine/data';
 import {
-  addTestItems, applySleeve, capacity, carryGrids, CLASS_CARD_LIMIT, DEBUG, deck, findSpace, GEAR, inBox, inSlot, move, newProfile,
-  removeSleeve, repair, stow, thing, toggleClassCard, whyNot, whyNotChoose, whyNotSleeve, type Profile, type Thing,
+  addTestItems, applySleeve, capacity, carryGrids, CLASS_CARD_LIMIT, closeSell, DEBUG, deck, findSpace, GEAR, inBox, inGrid, inSlot, move,
+  newProfile, openSell, removeSleeve, repair, sell, SELL_GRID, sellTotal, stow, thing, toggleClassCard, whyNot, whyNotChoose, whyNotSell,
+  whyNotSleeve, type Profile, type Thing, type Where,
 } from '../engine/stash';
 import { CardFace } from './CardFace';
 import { Carried, Equipment, FoundCard, GridBox, useInventory, type Rules } from './Inventory';
@@ -15,8 +16,8 @@ import { Carried, Equipment, FoundCard, GridBox, useInventory, type Rules } from
 const FIT = {
   /** Equipment 6 cells, pockets and backpack 5, deckbox at least 3 cards of 2.5, stash 10. */
   across: { cells: 6 + 5 + 7.5 + 10, px: 220 },
-  /** Stash 12 cells; equipment 11; deckbox 3 rows of cards 3.2 cells tall. */
-  down: [{ cells: 12, px: 150 }, { cells: 11, px: 260 }, { cells: 9.6, px: 330 }],
+  /** Stash 12 cells; equipment 8; pockets, belt, backpack slot and the largest backpack 11; deckbox 3 rows of cards 3.2 cells tall. */
+  down: [{ cells: 12, px: 150 }, { cells: 8, px: 260 }, { cells: 11, px: 330 }, { cells: 9.6, px: 330 }],
   min: 28, max: 72,
 };
 
@@ -33,7 +34,10 @@ const SAVE_KEY = 'profile';
 export function loadProfile(): Profile {
   try {
     const p = JSON.parse(localStorage.getItem(SAVE_KEY) ?? 'null') as Profile | null;
-    if (p?.version === 1 && inSlot(p, 'deckbox')) return repair(p);
+    if (p?.version === 1 && inSlot(p, 'deckbox')) {
+      // Anything left in the sell window when the page closed goes back to the stash.
+      try { return repair(closeSell(p)); } catch { return repair(p); }
+    }
   } catch { /* A damaged save starts a new character. */ }
   return newProfile();
 }
@@ -62,8 +66,12 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
     }
   };
 
+  const selling = !!profile.grids?.[SELL_GRID];
+  const whyNotPut = (uid: string, where: Where) =>
+    ('grid' in where && where.grid === SELL_GRID ? whyNotSell(profile, thing(profile, uid)!) : null) ?? whyNot(profile, uid, where);
+
   const rules: Rules = {
-    whyNot: (uid, target) => ('sleeveOn' in target ? whyNotSleeve(profile, uid, target.sleeveOn) : whyNot(profile, uid, target.where)),
+    whyNot: (uid, target) => ('sleeveOn' in target ? whyNotSleeve(profile, uid, target.sleeveOn) : whyNotPut(uid, target.where)),
     drop: (uid, target) => change(() => ('sleeveOn' in target ? applySleeve(profile, uid, target.sleeveOn) : move(profile, uid, target.where))),
     // A click without dragging moves a card into or out of the deckbox.
     click(uid) {
@@ -76,10 +84,15 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
       }
       change(() => move(profile, uid, { box: inSlot(profile, 'deckbox')!.uid }));
     },
-    // Ctrl+click: from the stash to the backpack and pockets, and from anywhere else to the stash.
+    // Ctrl+click: from the stash to the backpack and pockets (or to the sell window while it is open), and from anywhere else to the stash.
     quick(uid) {
       const t = thing(profile, uid)!;
       const inStash = 'grid' in t.at && t.at.grid === 'stash';
+      if (selling && t.at && !('grid' in t.at && t.at.grid === SELL_GRID)) {
+        const why = whyNotSell(profile, t);
+        if (why) return setNote(why);
+        return change(() => stow(profile, uid, [SELL_GRID]));
+      }
       change(() => stow(profile, uid, inStash ? carryGrids(profile) : ['stash']));
     },
     // Shift+click on a sleeved card takes the sleeve off into the stash and picks it up, so it can be dragged onto another card.
@@ -99,7 +112,8 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
     hints: (t) => [
       ...(t.card ? ['box' in t.at ? 'Click to put it in the stash, or drag it.' : 'Click to put it in your deckbox, or drag it.'] : []),
       ...(t.sleeved ? ['Shift+click to remove the sleeve, or Shift+drag to move it to another card.'] : []),
-      'grid' in t.at && t.at.grid === 'stash' ? 'Ctrl+click to move it to your backpack or pockets.' : 'Ctrl+click to move it to the stash.',
+      selling && !('grid' in t.at && t.at.grid === SELL_GRID) ? 'Ctrl+click to put it up for sale.'
+        : 'grid' in t.at && t.at.grid === 'stash' ? 'Ctrl+click to move it to your backpack or pockets.' : 'Ctrl+click to move it to the stash.',
     ],
   };
   const { view, held, why, overlay } = useInventory(profile, cell, rules);
@@ -118,13 +132,35 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
         <p className="note" role="status">{held && why ? why : note || 'Click and hold an item to pick it up. Press R to turn it while holding it. Ctrl+click moves it between the stash and your backpack or pockets.'}</p>
         {DEBUG.enabled && <button onClick={() => change(() => addTestItems(profile))} title="Debug: adds the items, cards and coins listed in debug.json.">Add test items</button>}
         <button onClick={() => confirm('Start again with a new character? Everything in the stash is lost.') && change(newProfile)}>New character</button>
-        <button className="exit" onClick={() => onEnter(profile)}>Enter the dungeon</button>
+        <button onClick={() => change(() => (selling ? closeSell(profile) : openSell(profile)))}>{selling ? 'Close Sell' : 'Sell'}</button>
+        <button className="exit" onClick={() => {
+          try { onEnter(selling ? closeSell(profile) : profile); } catch (e) { setNote((e as Error).message); }
+        }}>Enter the dungeon</button>
       </header>
 
       <main>
         <Equipment view={view} />
         <Carried view={view} />
 
+        {selling ? (
+          <section className="sell" aria-label="Sell">
+            <h2>Sell</h2>
+            <p className="dim">Drag items here, or Ctrl+click them, to sell them. Nothing is sold until you confirm.</p>
+            <GridBox view={view} grid={SELL_GRID} />
+            <p>Total: <b>{sellTotal(profile)} coins</b></p>
+            <div className="row">
+              <button className="exit" disabled={!inGrid(profile, SELL_GRID).length} onClick={() => {
+                try {
+                  setProfile(sell(profile));
+                  setNote(`Sold for ${sellTotal(profile)} coins. They are in your stash.`);
+                } catch (e) {
+                  setNote((e as Error).message);
+                }
+              }}>Sell for {sellTotal(profile)} coins</button>
+              <button onClick={() => change(() => closeSell(profile))}>Cancel</button>
+            </div>
+          </section>
+        ) : (
         <section className="deckbox" aria-label="Deckbox">
           <h2>{GEAR[box.gear].name}</h2>
           <p className="dim">
@@ -160,6 +196,7 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
             {profile.classCards.length === profile.chosen.length && <p className="dim">All your class cards are in the deckbox.</p>}
           </div>
         </section>
+        )}
 
         <section className="stash" aria-label="Stash">
           <h2>Stash</h2>

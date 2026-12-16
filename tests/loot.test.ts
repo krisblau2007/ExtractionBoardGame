@@ -243,19 +243,19 @@ describe('equipment during a run', () => {
   });
 
   it('raises and lowers health with armour, so taking it off and on never heals', () => {
-    let s = arena((a) => { create(a.inv, 'plated-vest', at('pocket-0', 0, 0)); a.inv.grids = { [lootGrid('x')]: { w: 3, h: 3 } }; });
-    s.inv.things.find((t) => t.gear === 'plated-vest')!.at = at(lootGrid('x'), 0, 0);
+    let s = arena((a) => { create(a.inv, 'bastion-plate', at('pocket-0', 0, 0)); a.inv.grids = { [lootGrid('x')]: { w: 3, h: 3 } }; });
+    s.inv.things.find((t) => t.gear === 'bastion-plate')!.at = at(lootGrid('x'), 0, 0);
     // A chest, which stays when emptied. The hero stands beside it.
     s.containers.x = { id: 'x', name: 'Test', kind: 'chest', at: '1,0', pool: 'cache' };
     s.hero.hp = 10;
-    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'plated-vest'), to: { slot: 'body' } });
+    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'bastion-plate'), to: { slot: 'body' } });
     expect([s.hero.hp, s.hero.maxHp]).toEqual([13, 15]);
-    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'plated-vest'), to: at(lootGrid('x'), 0, 0) });
+    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'bastion-plate'), to: at(lootGrid('x'), 0, 0) });
     expect([s.hero.hp, s.hero.maxHp]).toEqual([10, 12]);
     // Taking it off never kills.
-    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'plated-vest'), to: { slot: 'body' } });
+    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'bastion-plate'), to: { slot: 'body' } });
     s.hero.hp = 2;
-    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'plated-vest'), to: at(lootGrid('x'), 0, 0) });
+    s = apply(s, { type: 'moveItem', uid: uidOf(s, 'bastion-plate'), to: at(lootGrid('x'), 0, 0) });
     expect(s.hero.hp).toBe(1);
   });
 
