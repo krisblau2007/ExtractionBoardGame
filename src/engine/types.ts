@@ -1,4 +1,6 @@
 import type { Hex } from './hex';
+import type { Drop } from './loot';
+import type { Profile, Where } from './stash';
 
 interface HalfEffects {
   /** Attacks on the user deal this much less. */
@@ -10,26 +12,39 @@ interface HalfEffects {
 }
 export interface AttackHalf extends HalfEffects { amount: number; range: number; all?: boolean }
 export interface MoveHalf extends HalfEffects { amount: number; jump?: boolean }
-export interface Card { id: string; name: string; initiative: number; attack: AttackHalf | null; move: MoveHalf }
-
-/** A passive bonus carried for the rest of the run. */
-export interface Item { id: string; name: string; text: string; price: number; attack?: number; move?: number; maxHp?: number; restHeal?: number }
+export interface Card { id: string; name: string; initiative: number; attack: AttackHalf | null; move: MoveHalf; rarity?: string }
 
 /** Things in a prep room that the hero uses from an adjacent hex. */
 export type ObjectKind = 'chest' | 'shop' | 'shrine' | 'mender';
-export type ChestLoot = { kind: 'item' | 'card'; id: string } | { kind: 'coins'; amount: number };
 export interface PrepObject {
   kind: ObjectKind;
   used?: boolean;
   /** What a shop sells. */
-  stock?: { item: string; sold: boolean }[];
-  /** What an opened chest held. */
-  loot?: ChestLoot;
+  stock?: { drop: Drop; sold: boolean }[];
+  /** The loot container of an opened chest. */
+  container?: string;
+  /** The player has opened its window. */
+  seen?: boolean;
+}
+
+/**
+ * Something on the map holding items: a loot sack dropped by an enemy, a supply cache, or an opened
+ * prep room chest. Its items are in the hero's inventory profile, in the grid `loot:<id>`.
+ */
+export interface LootContainer {
+  id: string;
+  /** Shown on its window, such as "Rust Husk loot sack". */
+  name: string;
+  kind: 'sack' | 'cache' | 'chest';
+  /** Its hex. The hero stands on a sack or cache, and next to a chest. */
+  at: string;
+  /** Where its items were rolled from. */
+  pool: string;
 }
 
 /** Modifiers are added to the enemy's base stats. A null attack means it does not attack. */
 export interface EnemyAction { name: string; initiative: number; move: number; attack: number | null }
-export interface EnemyType { id: string; name: string; hp: number; move: number; attack: number; range: number; actions: EnemyAction[] }
+export interface EnemyType { id: string; name: string; hp: number; move: number; attack: number; range: number; actions: EnemyAction[]; loot?: string }
 
 export type TileKind = 'floor' | 'obstacle' | 'object' | 'difficult' | 'trap' | 'door' | 'stairs' | 'extraction';
 export interface Tile { kind: TileKind; revealed: boolean; open?: boolean }
@@ -82,7 +97,9 @@ export interface GameState {
   /** True until the hero steps on the door out of a prep room. */
   prep: boolean;
   objects: Record<string, PrepObject>;
-  items: string[];
+  /** Everything the hero carries and wears, and the contents of loot containers. Coins are in it as stacks. */
+  inv: Profile;
+  containers: Record<string, LootContainer>;
   /** Purchases from menders this run. Each one raises their prices. */
   menderSales: number;
   phase: Phase;
@@ -92,9 +109,6 @@ export interface GameState {
   hidden: Unit[];
   enemies: Unit[];
   hero: Unit;
-  /** Coins lying on a hex. */
-  loot: Record<string, number>;
-  coins: number;
   xp: number;
   hand: string[];
   discard: string[];
@@ -131,11 +145,30 @@ export type Action =
   /** A null target uses the half for its side effects only. */
   | { type: 'attack'; basic: boolean; target: string | null }
   | { type: 'move'; basic: boolean; to: Hex }
+  /** Gives up the rest of a move that is partly spent. */
+  | { type: 'stopMoving' }
+  /** Opens a loot container's window, ending a move that is partly spent. */
+  | { type: 'openLoot'; container: string }
   /** Lose no cards to take the hit; one from hand or two discarded to negate it. */
   | { type: 'defend'; lose: string[] }
   | { type: 'endTurn' }
   | { type: 'openChest' }
-  | { type: 'buyItem'; item: string }
+  /** Buys the shop's stock at this index. */
+  | { type: 'buyItem'; index: number }
+  | { type: 'moveItem'; uid: string; to: Where }
+  /** Ctrl+click: from a container to the backpack or pockets, or into the open container. */
+  | { type: 'quickMove'; uid: string; container: string | null }
+  | { type: 'takeAll'; container: string }
+  /** Testing aid: replaces a container's contents with a new roll. */
+  | { type: 'rerollLoot'; container: string }
+  /** Closing the loot window. An empty sack or cache disappears then. */
+  | { type: 'closeLoot'; container: string }
+  /** Opening a prep room object's window. */
+  | { type: 'lookAt'; at: string }
+  /** Puts a sleeve on a found card, before playing a card. */
+  | { type: 'sleeveCard'; sleeve: string; card: string }
+  /** Takes the sleeve off a found card into the backpack or pockets, before playing a card. */
+  | { type: 'unsleeveCard'; card: string }
   /** Recovers a lost card, if any are lost. */
   | { type: 'useShrine'; recover: string | null }
   | { type: 'buyHealing' }

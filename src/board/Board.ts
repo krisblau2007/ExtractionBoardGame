@@ -251,12 +251,14 @@ export class Board {
 
   private drawGround(s: GameState) {
     const g = this.ground.clear();
+    const sacks = new Map(Object.values(s.containers).filter((c) => c.kind !== 'chest').map((c) => [c.at, c.kind]));
     for (const [k, t] of Object.entries(s.tiles)) {
       if (!t.revealed) continue;
       const p = toPixel(parseKey(k));
       drawTile(g, p.x, p.y, t);
       if (s.objects[k]) drawObject(g, p.x, p.y, s.objects[k]);
-      if (s.loot[k]) drawCoins(g, p.x, p.y, s.loot[k]);
+      const sack = sacks.get(k);
+      if (sack) drawSack(g, p.x, p.y, sack === 'cache');
     }
   }
 }
@@ -307,10 +309,19 @@ function drawObject(g: Graphics, x: number, y: number, o: PrepObject) {
   }
 }
 
-function drawCoins(g: Graphics, x: number, y: number, n: number) {
-  for (let i = 0; i < Math.min(n, 5); i++) {
-    g.circle(x - 10 + (i % 3) * 10, y + 8 - Math.floor(i / 3) * 9, 6).fill(COLORS.coin).stroke({ width: 1.5, color: 0x8a6515 });
+/** A loot sack, or a supply cache as a small crate. */
+function drawSack(g: Graphics, x: number, y: number, cache: boolean) {
+  const edge = { width: 2, color: COLORS.ink };
+  g.ellipse(x + 10, y + 20, 15, 5).fill({ color: 0, alpha: 0.35 });
+  if (cache) {
+    g.rect(x - 2, y + 2, 24, 18).fill(COLORS.door).stroke(edge).rect(x - 2, y + 9, 24, 3).fill(0x6e4a22);
+    g.circle(x + 10, y + 10, 3).fill(COLORS.coin);
+    return;
   }
+  g.poly([x + 4, y + 20, x - 1, y + 10, x + 3, y + 1, x + 17, y + 1, x + 21, y + 10, x + 16, y + 20]).fill(0xb08d5b).stroke(edge);
+  g.poly([x + 5, y + 1, x + 3, y - 6, x + 10, y - 2, x + 17, y - 6, x + 15, y + 1]).fill(0x8f6f42).stroke(edge);
+  g.rect(x + 3, y, 14, 3).fill(0x5b4226);
+  g.circle(x + 10, y + 11, 3.5).fill(COLORS.coin);
 }
 
 const meta = new WeakMap<Container, { hp: number; max: number; bar: Graphics; num: Text; badges: Container }>();

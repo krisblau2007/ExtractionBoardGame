@@ -214,3 +214,32 @@ header button { align-self: center; padding: 4px 12px; }
 .card.mini .half strong { font-size: clamp(10px, calc(var(--cell) * 0.29), 17px); }
 .card.mini .half.attack { padding-top: 12px; }
 .card.mini .title { font-size: clamp(8px, calc(var(--cell) * 0.24), 14px); padding: 3px 6px; }
+
+/* ---- Loot and the inventory during a run ------------------------------------ */
+.problem { margin-top: 6px; color: #ff9a7a; font-weight: 600; }
+.overlay { z-index: 5; }
+.inventory-overlay { place-items: start center; padding: 2vh 0; overflow: auto; }
+.inventory-window { display: flex; flex-direction: column; max-width: 98vw; background: var(--plate); border: 2px solid var(--rivet); border-radius: 8px; user-select: none; box-shadow: 0 12px 40px rgb(0 0 0 / 0.6); }
+.inventory-window.holding, .inventory-window.holding * { cursor: grabbing !important; }
+.inventory-window header { align-items: center; border-radius: 6px 6px 0 0; }
+.inventory-window .note { margin-right: auto; color: var(--dim); font-size: 14px; }
+.inventory-window main { display: flex; align-items: flex-start; gap: 24px; padding: 16px 18px 18px; }
+.inventory-window h2 { font-size: 16px; margin: 0 0 8px; }
+.inventory-window .side { display: flex; flex-direction: column; gap: 14px; min-width: calc(var(--cell) * 7.5); max-width: calc(var(--cell) * 12); }
+.inventory-window .deckbox { flex: none; min-width: 0; max-width: none; }
+.inventory-window .box-cards { min-height: calc(var(--cell) * 3.2 + 20px); margin-bottom: 0; }
+.inventory-window .card.mini.class { cursor: default; }
+.loot-buttons { display: flex; gap: 10px; margin-top: 10px; }
+
+/* Rarity: a coloured edge on every item tile. */
+.tile.rarity-uncommon { box-shadow: inset 0 0 0 2px #5fb85a; }
+.tile.rarity-rare { box-shadow: inset 0 0 0 2px #4f8fe0; }
+.tile.rarity-epic { box-shadow: inset 0 0 0 2px #b45fe0; }
+.tile.rarity-legendary { box-shadow: inset 0 0 0 2px #f08a2a; }
+.tile.sleeved { box-shadow: inset 0 0 0 3px var(--gold); }
+.tile.kind-coins { background: #6e5b2c; color: var(--gold); font-weight: 600; }
+.peek .type i { font-style: normal; }
+.peek .rarity-uncommon { color: #7fd47a; }
+.peek .rarity-rare { color: #7fb2f0; }
+.peek .rarity-epic { color: #cf8cf0; }
+.peek .rarity-legendary { color: #f5a85a; }

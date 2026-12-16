@@ -1,9 +1,15 @@
 {
   "trapDamage": 3,
   "difficultCost": 2,
-  "coinsPerKill": 1,
-  "coinsPerCache": 5,
   "xpPerKill": 2,
   "failedRunXpShare": 0.5,
+  "rarities": {
+    "common": { "weight": 100, "price": 3 },
+    "uncommon": { "weight": 40, "price": 5 },
+    "rare": { "weight": 15, "price": 8 },
+    "epic": { "weight": 5, "price": 12 },
+    "legendary": { "weight": 1, "price": 20 }
+  },
+  "lootGrids": { "sack": { "w": 5, "h": 5 }, "cache": { "w": 4, "h": 4 }, "chest": { "w": 6, "h": 6 } },
   "modifierDeck": { "0": 6, "+1": 5, "-1": 5, "+2": 1, "-2": 1, "x2": 1, "miss": 1 }
 }

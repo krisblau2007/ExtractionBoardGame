@@ -1,16 +1,23 @@
 import { enemyPath, heroReach, heroTargets, inReach, tileAt } from './board';
-import { CARDS, ENEMIES, FLOORS, FREE_MOVE, HERO, ITEMS, MODIFIERS, REWARDS, RULES } from './data';
+import { CARDS, ENEMIES, FLOORS, FREE_MOVE, HERO, MODIFIERS, REWARDS, RULES } from './data';
 import { distance, fromOffset, key, neighbors, parseKey, same, type Hex } from './hex';
+import { priceOf, rollPool, type Drop } from './loot';
 import { pick, shuffle } from './rng';
-import type { Action, AttackHalf, ChestLoot, EffectKind, EnemyAction, EnemyType, GameState, Item, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
+import {
+  carryGrids, countIn, countOf, create, deck as deckOf, DEBUG, displaced, findSpace, findSpaceIn, gearBonus, GEAR, gridOf, inGrid, inSlot,
+  applySleeve, move as moveThing, newProfile, removeSleeve, packForRun, stow, thing, whyNot as stashWhyNot, whyNotSleeve, type Bonus, type Profile, type Where,
+} from './stash';
+import type { Action, AttackHalf, EffectKind, EnemyAction, EnemyType, GameState, LootContainer, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
 
-/** `deck` is the cards in the hero's deckbox, which become the starting hand. */
-export function newRun(seed: number, deck: string[] = HERO.deck): GameState {
+/** `kit` is what the hero carries, from `packForRun`. The cards in its deckbox become the starting hand. */
+export function newRun(seed: number, kit: Profile = packForRun(newProfile())): GameState {
+  const inv: Profile = { ...structuredClone(kit), run: true, grids: {} };
+  const hp = HERO.hp + gearBonus(inv, 'maxHp');
   const s: GameState = {
     seed, rng: seed | 0, round: 1, floor: 0, prep: false, phase: 'choose',
     tiles: {}, hidden: [], enemies: [],
-    hero: { id: 'hero', type: 'hero', at: { q: 0, r: 0 }, hp: HERO.hp, maxHp: HERO.hp, effects: [] },
-    loot: {}, coins: 0, xp: 0, objects: {}, items: [], menderSales: 0,
+    hero: { id: 'hero', type: 'hero', at: { q: 0, r: 0 }, hp, maxHp: hp, effects: [] },
+    xp: 0, objects: {}, inv, containers: {}, menderSales: 0,
     hand: [], discard: [], lost: [], active: null, played: null,
     usedAttack: false, usedMove: false, activeLost: false, moving: null,
     heroMods: { draw: [], discard: [], reshuffle: false },
@@ -18,7 +25,7 @@ export function newRun(seed: number, deck: string[] = HERO.deck): GameState {
     enemyDecks: {}, enemyActions: {},
     acting: null, queue: [], then: null, incoming: null, log: [], events: [],
   };
-  addToHand(s, ...deck);
+  addToHand(s, ...deckOf(inv));
   s.heroMods.draw = shuffle(s, MODIFIERS);
   s.enemyMods.draw = shuffle(s, MODIFIERS);
   enterFloor(s, 0);
@@ -31,8 +38,8 @@ function enterFloor(s: GameState, index: number) {
   s.floor = index;
   s.prep = !!floor.prepRoom;
   s.objects = {};
+  for (const id of Object.keys(s.containers)) removeContainer(s, id);
   s.tiles = {};
-  s.loot = {};
   s.enemies = [];
   s.hidden = [];
   floor.rows.forEach((row, r) => [...row].forEach((ch, c) => {
@@ -48,7 +55,7 @@ function enterFloor(s: GameState, index: number) {
       s.tiles[key(at)].kind = 'object';
       s.objects[key(at)] = what === 'mender' ? { kind: 'mender' } : newReward(s);
     }
-    if (what === 'cache') s.loot[key(at)] = RULES.coinsPerCache;
+    if (what === 'cache') addContainer(s, 'cache', 'Supply cache', key(at), 'cache');
     const type = ENEMIES[what];
     if (type) s.hidden.push({ id: `${index}-${what}-${s.hidden.length + 1}`, type: what, at, hp: type.hp, maxHp: type.hp, effects: [] });
   }));
@@ -60,7 +67,7 @@ function enterFloor(s: GameState, index: number) {
 function newReward(s: GameState): PrepObject {
   const kind = REWARDS.kinds[pick(s, REWARDS.kinds.length)];
   if (kind !== 'shop') return { kind };
-  return { kind, stock: shuffle(s, unownedItems(s)).slice(0, REWARDS.shop.stock).map((item) => ({ item, sold: false })) };
+  return { kind, stock: rollPool(s, REWARDS.shop.lootPool, true).filter((d) => d.gear !== 'coins').map((drop) => ({ drop, sold: false })) };
 }
 
 /** Applies one player action and returns the new state. Throws if the action is not allowed. */
@@ -73,10 +80,20 @@ export function apply(prev: GameState, action: Action): GameState {
     case 'longRest': longRest(s, action.lose); break;
     case 'attack': heroAttack(s, action.basic, action.target); break;
     case 'move': heroMove(s, action.basic, action.to); break;
+    case 'stopMoving': stopMoving(s); break;
+    case 'openLoot': openLoot(s, action.container); break;
     case 'defend': defend(s, action.lose); break;
     case 'endTurn': endTurn(s); break;
     case 'openChest': openChest(s); break;
-    case 'buyItem': buyItem(s, action.item); break;
+    case 'buyItem': buyItem(s, action.index); break;
+    case 'moveItem': moveItem(s, action.uid, action.to); break;
+    case 'quickMove': quickMove(s, action.uid, action.container); break;
+    case 'takeAll': takeAll(s, action.container); break;
+    case 'rerollLoot': rerollLoot(s, action.container); break;
+    case 'closeLoot': clearEmpty(s); break;
+    case 'lookAt': lookAt(s, action.at); break;
+    case 'sleeveCard': sleeveCard(s, action.sleeve, action.card); break;
+    case 'unsleeveCard': unsleeveCard(s, action.card); break;
     case 'useShrine': useShrine(s, action.recover); break;
     case 'buyHealing': buyHealing(s); break;
     case 'buyCard': buyCard(s, action.card); break;
@@ -109,9 +126,11 @@ export const moveHalf = (s: GameState, basic: boolean): MoveHalf =>
 
 export const boosted = <T extends { amount: number }>(half: T, bonus: number): T => ({ ...half, amount: half.amount + bonus });
 
-/** Total bonus from the items carried. */
-export const itemBonus = (s: GameState, stat: 'attack' | 'move' | 'maxHp' | 'restHeal') =>
-  s.items.reduce((sum, i) => sum + (ITEMS[i][stat] ?? 0), 0);
+/** Total bonus from equipped gear. Takes anything with an inventory, so the stash can show boosted cards too. */
+export const itemBonus = (s: { inv?: Profile }, stat: Bonus) => (s.inv ? gearBonus(s.inv, stat) : 0);
+
+/** Coins in the backpack and pockets. Coins in a loot container are not the hero's yet. */
+export const coins = (s: GameState) => countIn(s.inv, carryGrids(s.inv), 'coins');
 
 export const longRestHeal = (s: GameState) => HERO.longRestHeal + itemBonus(s, 'restHeal');
 
@@ -194,10 +213,10 @@ function recover(s: GameState) {
   s.discard = [];
 }
 
+/** The hand is kept in initiative order, fastest on the left. */
 function addToHand(s: GameState, ...cards: string[]) {
-  const order = Object.keys(CARDS);
   s.hand.push(...cards);
-  s.hand.sort((a, b) => order.indexOf(a) - order.indexOf(b));
+  s.hand.sort((a, b) => CARDS[a].initiative - CARDS[b].initiative || CARDS[a].name.localeCompare(CARDS[b].name));
 }
 
 // ---- The player's turn ------------------------------------------------------
@@ -225,8 +244,9 @@ function heroAttack(s: GameState, basic: boolean, target: string | null) {
     if (e.hp <= 0) {
       s.events.push({ t: 'die', id: e.id });
       say(s, `${ENEMIES[e.type].name} is destroyed.`);
-      s.loot[key(e.at)] = (s.loot[key(e.at)] ?? 0) + RULES.coinsPerKill;
       s.xp += RULES.xpPerKill;
+      const type = ENEMIES[e.type];
+      if (type.loot) addContainer(s, 'sack', `${type.name} loot sack`, dropSpot(s, e.at), type.loot);
     }
   }
   s.enemies = s.enemies.filter((e) => e.hp > 0);
@@ -256,14 +276,14 @@ function heroMove(s: GameState, basic: boolean, to: Hex) {
   if (s.moving.left <= 0) s.moving = null;
 }
 
+function stopMoving(s: GameState) {
+  need(s.phase === 'act' && s.moving, 'You are not partway through a move.');
+  s.moving = null;
+  say(s, 'You end your movement early.');
+}
+
 function enterHex(s: GameState, h: Hex) {
   const t = s.tiles[key(h)];
-  const coins = s.loot[key(h)];
-  if (coins) {
-    s.coins += coins;
-    delete s.loot[key(h)];
-    say(s, `You pick up ${coins} ${coins === 1 ? 'coin' : 'coins'}.`);
-  }
   if (t.kind === 'door' && !t.open) {
     t.open = true;
     if (s.prep) leavePrepRoom(s);
@@ -278,10 +298,28 @@ function enterHex(s: GameState, h: Hex) {
   }
 }
 
+/**
+ * The name of the prep room reward still waiting, if moving the hero to `to` would step on the door and
+ * forfeit it without having opened it.
+ */
+export function rewardLeftBehind(s: GameState, basic: boolean, to: Hex): ObjectKind | null {
+  if (!s.prep || s.phase !== 'act') return null;
+  const budget = s.moving ?? { left: moveHalf(s, basic).amount, jump: !!moveHalf(s, basic).jump };
+  const route = heroReach(s, budget.left, budget.jump).get(key(to));
+  if (!route) return null;
+  const steps = budget.jump ? [to] : route.path;
+  if (!steps.some((h) => s.tiles[key(h)]?.kind === 'door')) return null;
+  const reward = Object.values(s.objects).find((o) => o.kind !== 'mender');
+  if (!reward) return null;
+  const taken = reward.used || reward.seen;
+  return taken ? null : reward.kind;
+}
+
 /** The prep room vanishes behind the hero, so nothing can go back into it. */
 function leavePrepRoom(s: GameState) {
   s.prep = false;
   s.objects = {};
+  for (const c of Object.values(s.containers)) if (c.kind === 'chest') removeContainer(s, c.id);
   for (const [k, t] of Object.entries(s.tiles)) if (t.revealed && k !== key(s.hero.at)) delete s.tiles[k];
   say(s, 'The prep room closes behind you.');
 }
@@ -301,6 +339,7 @@ function useHalf(s: GameState, half: AttackHalf | MoveHalf) {
 
 /** Puts the played card away and returns it. */
 function finishCard(s: GameState): string {
+  clearEmpty(s);
   const id = s.active!;
   if (id !== FREE_MOVE) (s.activeLost ? s.lost : s.discard).push(id);
   s.active = null;
@@ -358,57 +397,241 @@ function objectHere(s: GameState, kind: ObjectKind): PrepObject {
   return s.objects[k];
 }
 
-const unownedItems = (s: GameState) => Object.keys(ITEMS).filter((i) => !s.items.includes(i));
-
+/** Rolls the chest's loot into a container, which the player then looks through. */
 function openChest(s: GameState) {
+  const k = Object.keys(s.objects).find((o) => s.objects[o].kind === 'chest' && canUse(s, o));
   const chest = objectHere(s, 'chest');
-  const items = unownedItems(s);
-  const held = [...s.hand, ...s.discard, ...s.lost, s.active];
-  const cards = REWARDS.chest.cards.filter((c) => !held.includes(c));
-  const kinds: ChestLoot['kind'][] = ['coins'];
-  if (items.length) kinds.push('item');
-  if (cards.length) kinds.push('card');
-  const kind = kinds[pick(s, kinds.length)];
   chest.used = true;
-  if (kind === 'coins') {
-    const { coinsMin, coinsMax } = REWARDS.chest;
-    const amount = coinsMin + pick(s, coinsMax - coinsMin + 1);
-    chest.loot = { kind, amount };
-    s.coins += amount;
-    say(s, `The chest holds ${amount} coins.`);
-  } else if (kind === 'item') {
-    const id = items[pick(s, items.length)];
-    chest.loot = { kind, id };
-    gainItem(s, id);
-  } else {
-    const id = cards[pick(s, cards.length)];
-    chest.loot = { kind, id };
-    addToHand(s, id);
-    say(s, `You gain the card ${CARDS[id].name}.`);
-  }
+  chest.container = addContainer(s, 'chest', `Floor ${s.floor + 1} reward chest`, k!, REWARDS.chest.lootPool, true)?.id;
+  say(s, 'You open the chest.');
 }
 
-function gainItem(s: GameState, id: string) {
-  const item: Item = ITEMS[id];
-  s.items.push(id);
-  say(s, `You gain ${item.name}.`);
-  if (item.maxHp) {
-    s.hero.maxHp += item.maxHp;
-    heal(s, item.maxHp);
-  }
-}
-
+/** Takes coins from the hero's stacks, smallest first. */
 function pay(s: GameState, price: number) {
-  need(s.coins >= price, 'You cannot afford that.');
-  s.coins -= price;
+  need(coins(s) >= price, 'You cannot afford that.');
+  const stacks = s.inv.things.filter((t) => t.gear === 'coins' && carryGrids(s.inv).includes(gridOf(t.at) ?? '')).sort((a, b) => countOf(a) - countOf(b));
+  for (const t of stacks) {
+    const n = Math.min(price, countOf(t));
+    t.count = countOf(t) - n;
+    price -= n;
+  }
+  s.inv.things = s.inv.things.filter((t) => t.gear !== 'coins' || countOf(t) > 0);
 }
 
-function buyItem(s: GameState, id: string) {
-  const offer = objectHere(s, 'shop').stock!.find((o) => o.item === id);
+/** What is bought goes in the backpack, or the pockets. */
+function buyItem(s: GameState, index: number) {
+  const offer = objectHere(s, 'shop').stock![index];
   need(offer && !offer.sold, 'That is not for sale.');
-  pay(s, ITEMS[id].price);
+  pay(s, priceOf(offer.drop));
+  const at = findSpaceIn(s.inv, offer.drop.gear, carryGrids(s.inv));
+  need(at, 'There is no room in your backpack or pockets.');
+  create(s.inv, offer.drop.gear, at, offer.drop.card ? { card: offer.drop.card } : {});
   offer.sold = true;
-  gainItem(s, id);
+  say(s, `You buy ${offer.drop.card ? CARDS[offer.drop.card].name : GEAR[offer.drop.gear].name}.`);
+}
+
+// ---- Loot and the inventory -------------------------------------------------
+
+export const lootGrid = (id: string) => `loot:${id}`;
+const containerOfGrid = (grid: string | null) => (grid?.startsWith('loot:') ? grid.slice(5) : null);
+
+/**
+ * Rolls a pool into a new container at hex `at`. A sack or cache with nothing in it is not made. `keep`
+ * makes it even when empty, as for a chest, which stays on the map either way.
+ */
+function addContainer(s: GameState, kind: LootContainer['kind'], name: string, at: string, pool: string, keep = false): LootContainer | null {
+  const c: LootContainer = { id: `loot-${s.inv.next++}`, name, kind, at, pool };
+  s.containers[c.id] = c;
+  s.inv.grids = { ...s.inv.grids, [lootGrid(c.id)]: RULES.lootGrids[kind] };
+  fill(s, c, rollPool(s, pool));
+  if (!keep && !inGrid(s.inv, lootGrid(c.id)).length) {
+    removeContainer(s, c.id);
+    return null;
+  }
+  return c;
+}
+
+function fill(s: GameState, c: LootContainer, drops: Drop[]) {
+  for (const d of drops) {
+    const at = findSpace(s.inv, d.gear, lootGrid(c.id));
+    if (at) create(s.inv, d.gear, at, { ...(d.card ? { card: d.card } : {}), ...(d.count ? { count: d.count } : {}) });
+  }
+}
+
+function removeContainer(s: GameState, id: string) {
+  const grid = lootGrid(id);
+  s.inv.things = s.inv.things.filter((t) => gridOf(t.at) !== grid);
+  const { [grid]: _, ...rest } = s.inv.grids ?? {};
+  s.inv.grids = rest;
+  delete s.containers[id];
+}
+
+/** Where a dying enemy's sack lands: its own hex, or the nearest open hex if that one is taken or blocked. */
+function dropSpot(s: GameState, from: Hex): string {
+  const taken = new Set(Object.values(s.containers).map((c) => c.at));
+  const open = (k: string) => {
+    const t = s.tiles[k];
+    return !!t?.revealed && ['floor', 'difficult', 'stairs', 'extraction'].includes(t.kind) && !taken.has(k) && !s.objects[k];
+  };
+  const seen = new Set([key(from)]);
+  const queue = [from];
+  while (queue.length) {
+    const h = queue.shift()!;
+    if (open(key(h))) return key(h);
+    for (const n of neighbors(h)) {
+      if (seen.has(key(n)) || !s.tiles[key(n)]) continue;
+      seen.add(key(n));
+      queue.push(n);
+    }
+  }
+  return key(from);
+}
+
+/**
+ * The hero can look in a container on their turn: standing on a sack or cache once any move is finished,
+ * or beside the prep room chest at any time, without interrupting a move, like the other prep room objects.
+ */
+export const canOpen = (s: GameState, id: string) => (!s.moving || s.containers[id]?.kind === 'chest') && inReachOf(s, id);
+
+/** Whether the hero is at the container on their turn, finished moving or not. */
+export function inReachOf(s: GameState, id: string): boolean {
+  const c = s.containers[id];
+  if (!c || !(s.phase === 'choose' || s.phase === 'act')) return false;
+  return distance(parseKey(c.at), s.hero.at) === (c.kind === 'chest' ? 1 : 0);
+}
+
+/** Containers the hero is at, so they can open them, ending their move first if needed. */
+export const openable = (s: GameState) => Object.values(s.containers).filter((c) => inReachOf(s, c.id));
+
+/** Opens a sack's or cache's window. Partway through a move, this ends the move. A chest does not need it. */
+function openLoot(s: GameState, id: string) {
+  need(inReachOf(s, id), 'You are not at that container.');
+  if (s.moving && s.containers[id].kind !== 'chest') stopMoving(s);
+}
+
+
+/** Why the hero cannot move this item there now, or null if they can. */
+export function whyNotItem(s: GameState, uid: string, to: Where): string | null {
+  return turnRules(s, uid, to) ?? stashWhyNot(s.inv, uid, to);
+}
+
+/** The rules for changing the inventory during a run, apart from whether the item fits. */
+function turnRules(s: GameState, uid: string, to: Where): string | null {
+  if (!(s.phase === 'choose' || s.phase === 'act')) return 'You can only manage your inventory on your turn.';
+  const t = thing(s.inv, uid);
+  if (!t) return 'That item is gone.';
+  for (const grid of [gridOf(t.at), gridOf(to)]) {
+    const c = containerOfGrid(grid);
+    if (c && !canOpen(s, c)) return s.moving ? 'Finish your move first.' : 'You are not at that container.';
+  }
+  if (('slot' in t.at && t.at.slot === 'deckbox') || ('slot' in to && to.slot === 'deckbox')) return 'Deckboxes cannot be changed during a run.';
+  if (s.phase === 'act') {
+    const stays = 'slot' in t.at && 'slot' in to && t.at.slot === to.slot;
+    if ('slot' in t.at && !stays) return 'Equipped items can only be taken off or swapped before you play a card.';
+    if ('slot' in to && !stays && displaced(s.inv, uid, to.slot).length) return 'Mid-turn you can only equip into an empty slot. Swap items before you play a card.';
+  }
+  if ('box' in t.at && !('box' in to) && !s.hand.includes(t.card!)) return 'Only cards in your hand can be taken out of the deckbox.';
+  return null;
+}
+
+function moveItem(s: GameState, uid: string, to: Where) {
+  const why = whyNotItem(s, uid, to);
+  need(!why, why!);
+  const before = structuredClone(s.inv);
+  s.inv = moveThing(s.inv, uid, to);
+  afterInventory(s, before);
+}
+
+/** Ctrl+click: out of a container into the backpack or pockets; otherwise into the open container, or off the body. */
+function quickMove(s: GameState, uid: string, container: string | null) {
+  const t = thing(s.inv, uid);
+  need(t, 'That item is gone.');
+  const fromLoot = containerOfGrid(gridOf(t.at));
+  let grids: string[];
+  if (fromLoot) grids = carryGrids(s.inv);
+  else if (container && s.containers[container]) grids = [lootGrid(container)];
+  else if ('slot' in t.at || 'box' in t.at) grids = carryGrids(s.inv);
+  else throw new Error('Open a container to move items into it.');
+  const why = turnRules(s, uid, { grid: grids[0], x: 0, y: 0, turned: false });
+  need(!why, why!);
+  const before = structuredClone(s.inv);
+  s.inv = stow(s.inv, uid, grids);
+  afterInventory(s, before);
+}
+
+/** Moves everything that fits into the backpack, then the pockets. Coins first, then the largest items. */
+function takeAll(s: GameState, id: string) {
+  need(canOpen(s, id), s.moving ? 'Finish your move first.' : 'You are not at that container.');
+  const before = structuredClone(s.inv);
+  const size = (uid: string) => { const t = thing(s.inv, uid)!; return t.gear === 'coins' ? Infinity : GEAR[t.gear].w * GEAR[t.gear].h; };
+  const uids = inGrid(s.inv, lootGrid(id)).map((t) => t.uid).sort((a, b) => size(b) - size(a));
+  need(uids.length, 'It is empty.');
+  for (const uid of uids) {
+    try { s.inv = stow(s.inv, uid, carryGrids(s.inv)); } catch { /* Left in the container. */ }
+  }
+  need(JSON.stringify(s.inv.things) !== JSON.stringify(before.things), 'There is no room in your backpack or pockets.');
+  afterInventory(s, before);
+}
+
+function rerollLoot(s: GameState, id: string) {
+  need(DEBUG.enabled, 'Debug options are turned off.');
+  need(canOpen(s, id), 'You are not at that container.');
+  const c = s.containers[id];
+  s.inv.things = s.inv.things.filter((t) => gridOf(t.at) !== lootGrid(id));
+  fill(s, c, rollPool(s, c.pool));
+}
+
+/** Keeps the hand, health and containers in step with the inventory after the player changes it. */
+/** Marks a prep room object as looked at, so leaving does not warn about it. */
+function lookAt(s: GameState, k: string) {
+  need(canUse(s, k), 'Move next to it first.');
+  s.objects[k].seen = true;
+}
+
+/** Why the hero cannot sleeve this card now, or null if they can. */
+export function whyNotSleeveNow(s: GameState, sleeve: string, card: string): string | null {
+  if (s.phase !== 'choose') return 'Sleeves can only be put on before you play a card.';
+  for (const uid of [sleeve, card]) {
+    const c = containerOfGrid(gridOf(thing(s.inv, uid)?.at ?? { box: '' }));
+    if (c && !canOpen(s, c)) return 'You are not at that container.';
+  }
+  return whyNotSleeve(s.inv, sleeve, card);
+}
+
+function sleeveCard(s: GameState, sleeve: string, card: string) {
+  const why = whyNotSleeveNow(s, sleeve, card);
+  need(!why, why!);
+  s.inv = applySleeve(s.inv, sleeve, card);
+}
+
+function unsleeveCard(s: GameState, card: string) {
+  need(s.phase === 'choose', 'Sleeves can only be taken off before you play a card.');
+  const c = containerOfGrid(gridOf(thing(s.inv, card)?.at ?? { box: '' }));
+  need(!c || canOpen(s, c), 'You are not at that container.');
+  s.inv = removeSleeve(s.inv, card);
+}
+
+/** An emptied sack or cache disappears once its window closes, or when the turn ends. A chest stays. */
+function clearEmpty(s: GameState) {
+  for (const c of Object.values(s.containers)) {
+    if (c.kind !== 'chest' && !inGrid(s.inv, lootGrid(c.id)).length) removeContainer(s, c.id);
+  }
+}
+
+function afterInventory(s: GameState, before: Profile) {
+  const box = inSlot(s.inv, 'deckbox')!.uid;
+  const cardsIn = (p: Profile) => p.things.filter((t) => 'box' in t.at && t.at.box === box).map((t) => t.card!);
+  const was = cardsIn(before), now = cardsIn(s.inv);
+  for (const c of now) if (!was.includes(c)) {
+    addToHand(s, c);
+    say(s, `${CARDS[c].name} goes into your hand.`);
+  }
+  for (const c of was) if (!now.includes(c)) s.hand = s.hand.filter((h) => h !== c);
+  // Health goes up and down with maximum health, so taking armour off and on again never heals.
+  const max = HERO.hp + gearBonus(s.inv, 'maxHp');
+  const change = max - s.hero.maxHp;
+  s.hero.maxHp = max;
+  s.hero.hp = Math.max(1, Math.min(max, s.hero.hp + change));
 }
 
 function useShrine(s: GameState, card: string | null) {

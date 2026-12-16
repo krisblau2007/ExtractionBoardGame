@@ -1,61 +1,56 @@
 # Next time
 
-Where we stopped on 14 December 2026. To start the game, run `npm run dev` and open
-http://localhost:5173. The game now opens on the stash.
+Where we stopped on 16 December 2026. To start the game, run `npm run dev` and open
+http://localhost:5173.
 
 ## What changed this session
 
-All 79 tests pass. Nothing is committed to git yet.
+All 113 tests pass. None of it is committed yet.
 
-**The bot plays better.** It follows your tips: it focuses one enemy, stays out of
-reach, holds back after opening a door, and heads for the exit. It now extracts in
-89% of runs, up from 25%. 9% run out of cards and 2% are killed, so the game can be
-made harder.
+**Loot is in.**
+- Enemies drop loot sacks when they die. Stand on one with your move finished and
+  click "Open Rust Husk loot sack" (or whichever enemy it was).
+- The loot window shows the sack beside your equipment, pockets, backpack and
+  deckbox. Drag what you want, Ctrl+click an item, or press "Take all". "Roll new
+  items" rerolls the sack, for testing.
+- The prep room chest and the supply caches work the same way. The shop rolls its
+  stock from a loot pool.
+- Coins are items now, stacking to 99. Drop one stack on another to join them.
+- An "Inventory" button at the top opens the same window during a run.
 
-**The stash is built (first part).** Details are in [DESIGN.md](DESIGN.md) under
-"Stash (first part)" and "Choices made while building the stash". In short:
-- A 10x12 grid, two 1x2 pockets, a backpack with its own grid, and slots for helmet,
-  amulet, two hands, body armour, two rings, boots, backpack and deckbox.
-- Click and hold to pick up, R to turn, drop to place. A green or red outline shows
-  whether it fits, and a red message explains why not.
-- Dropping on a full slot swaps the items. Two-handed items take both hands.
-- The deckbox shows which empty slots take class cards and which take found cards only.
-- Sleeves go on found cards. Ctrl+click takes a sleeve off, and Ctrl+drag moves it to
-  another card.
-- The screen scales with the window. Long names are cut short with "…", and hovering
-  over any item shows its name, type, details and vendor value (1 coin for now).
-- "Add test items" fills the stash with things to try, until loot exists.
+**Runs change the stash.** Extracting brings everything back as it was carried.
+Failing loses all of it except the starting deckbox, class cards and sleeved cards.
+
+**Data files.** items.json is merged into gear.json. New:
+[lootpools.json](../src/data/lootpools.json) (enemies, chests and shops point at
+these), [debug.json](../src/data/debug.json) (test items, and a switch for the debug
+buttons). Rarity weights and prices are in [rules.json](../src/data/rules.json).
+
+**Smaller things.**
+- Leaving the prep room without your reward asks "are you sure?" first.
+- Ctrl+click is now the quick move everywhere. Taking a sleeve off a card moved to
+  Shift+click.
+- Gear only works while equipped. Mid-turn you can fill an empty slot, but swapping
+  and taking off must wait until before you play a card.
+
+**Changes after Kris's first look.**
+- A loot sack stays open until the window closes, even when emptied.
+- Leaving the prep room only warns if the reward was never interacted with.
+- Loot pools have one "loot" list of item kinds with a likeliness each. "card"
+  is a kind too, picking from the pool's card list.
+- Armour raises current health along with maximum health.
+- Sleeves can be put on and taken off during a run, before playing a card.
 
 ## To discuss
 
-### First
-1. **Back up the project.** None of the work since the first two commits is in git.
-   Should Claude commit it and push it to GitHub?
-2. **Try the stash.** Do the sizes, colours and controls feel right?
-
-### Stash decisions
-3. **Two-hander onto a full hand.** Dropping the warmaul on a hand while the other hand
-   holds something is refused. Should that item go to the stash automatically instead?
-4. **Item sizes and slot rules.** The choices listed in DESIGN.md were Claude's. Any to
-   change?
-
-### Bigger decisions
-5. **Make the game harder?** The bot extracts 89% of the time.
-6. **What comes next?** The planned order is:
-   - **Connect the stash to runs.** Loot goes into the backpack or pockets, or a card
-     into the deckbox. Extracting keeps everything; failing loses all but class cards,
-     sleeved cards and the starting deckbox. Save after every turn.
-   - **Equipped items do something** in the dungeon.
-   - **Levels 1 to 3**, with a choice of class cards at each new level.
-   - **The outpost**, which still needs planning.
-
-### Still open from 10 December
-These prep room questions were never answered:
-- Should leaving without your reward ask for confirmation? Claude suggests yes.
-- The shop's items cost 5 to 10 coins, so it can be worthless to a poor player. Give
-  it one cheap or free item?
-- Free moves let you wait out debuffs like Exposed at no cost. Is that fine?
-- Should Servo Greaves (+1 move) also boost the Free Move?
-- Should mender prices reset each floor? They currently rise for the whole run.
-
-The other open questions are in [DESIGN.md](DESIGN.md), under "Open questions".
+1. **Try the loot.** Do the pools, rarities and prices feel right? All of them are
+   first guesses, listed in DESIGN.md under "Choices made while building loot".
+2. **Rarity.** Common 100, uncommon 40, rare 15, epic 5, legendary 1. The rarity
+   improvement multiplies each step up by (1 + improvement). Does that work for you?
+3. **Your last message ended with a blank "8:".** Was something cut off?
+4. **Editing the deckbox mid-run.** For now: found cards come out only from the
+   hand, class cards never, and a deckbox can't be swapped. Rules to add?
+5. **Sleeved card with nowhere to go** (starting deckbox and stash both full). For
+   now it is lost. Still needs your rule.
+6. **Saving during a run** is parked for later, as Kris asked. Until then, closing
+   the browser mid-run cancels the run as if it never happened.

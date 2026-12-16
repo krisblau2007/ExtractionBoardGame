@@ -1,7 +1,7 @@
 {
   "kinds": ["chest", "shop", "shrine"],
-  "chest": { "coinsMin": 8, "coinsMax": 14, "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"] },
-  "shop": { "stock": 3 },
+  "chest": { "lootPool": "prep-chest" },
+  "shop": { "lootPool": "prep-shop" },
   "shrine": { "heal": 6 },
   "mender": { "heal": 3, "healPrice": 3, "cardPrice": 5, "priceStep": 2 }
 }

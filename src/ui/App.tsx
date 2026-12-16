@@ -1,13 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Board, type Highlight } from '../board/Board';
 import { heroReach, heroTargets } from '../engine/board';
-import { CARDS, ENEMIES, FLOORS, FREE_MOVE, ITEMS } from '../engine/data';
-import { apply, attackHalf, canDescend, canExtract, canRest, canUse, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, turnOrder } from '../engine/game';
+import { CARDS, ENEMIES, FLOORS, FREE_MOVE } from '../engine/data';
+import { apply, attackHalf, canDescend, canExtract, canRest, canUse, coins, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
 import { key, same, type Hex } from '../engine/hex';
-import type { Action, GameState, PrepObject, Turn, Unit } from '../engine/types';
+import { GEAR, inSlot, packForRun, returnFromRun, SLOTS, type Profile, type RunOutcome, type Slot } from '../engine/stash';
+import type { Action, GameState, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
 import { CardFace } from './CardFace';
-import { ConfirmCard, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
-import { StashScreen } from './Stash';
+import { InventoryWindow } from './Loot';
+import { ConfirmCard, ConfirmLeave, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
+import { loadProfile, saveProfile, StashScreen } from './Stash';
 
 /** Which half of the played card the player is aiming. */
 type Mode = { half: 'attack' | 'move'; basic: boolean } | null;
@@ -18,13 +20,22 @@ const startSeed = () => Number(new URLSearchParams(location.search).get('seed'))
 
 /** The stash between runs, and the dungeon during one. The stash cannot be reached during a run. */
 export function App() {
-  const [run, setRun] = useState<{ deck: string[]; seed: number } | null>(null);
-  if (!run) return <StashScreen onEnter={(deck) => setRun({ deck, seed: startSeed() })} />;
-  return <Run deck={run.deck} seed={run.seed} onLeave={() => setRun(null)} />;
+  const [run, setRun] = useState<{ kit: Profile; seed: number } | null>(null);
+  const [notice, setNotice] = useState<string>();
+  if (!run) return <StashScreen notice={notice} onEnter={(p) => { setNotice(undefined); setRun({ kit: packForRun(p), seed: startSeed() }); }} />;
+  return <Run kit={run.kit} seed={run.seed} onLeave={(n) => { setNotice(n); setRun(null); }} />;
 }
 
-function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: () => void }) {
-  const [state, setState] = useState<GameState>(() => newRun(seed, deck));
+/** What the stash screen says on return. */
+function returnNotice(won: boolean, o: RunOutcome): string {
+  if (won) return 'You made it out. Everything you carried is still in your backpack, pockets and equipment.';
+  const parts = [`You did not make it out. Lost: ${o.lost.length ? o.lost.join(', ') : 'nothing'}.`];
+  if (o.stashed.length) parts.push(`Your starting deckbox was full, so these sleeved cards went to the stash: ${o.stashed.join(', ')}.`);
+  return parts.join(' ');
+}
+
+function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (notice: string) => void }) {
+  const [state, setState] = useState<GameState>(() => newRun(seed, kit));
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
   /** Cards selected to negate an attack. */
@@ -38,9 +49,21 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
   const [using, setUsing] = useState<string | null>(null);
   /** The card waiting for the player to confirm playing it. */
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** The move waiting for the player to confirm leaving the prep room without its reward. */
+  const [leaving, setLeaving] = useState<{ basic: boolean; to: Hex; reward: ObjectKind } | null>(null);
   const [settings, setSettings] = useSettings();
   const [settingsOpen, setSettingsOpen] = useState(false);
+  /** The inventory window: null when closed, '' with no container, or the open container's id. */
+  const [looking, setLooking] = useState<string | null>(null);
+  /** Why the last action was refused. */
+  const [problem, setProblem] = useState('');
   const host = useRef<HTMLDivElement>(null);
+  const won = state.phase === 'extracted';
+  const over = won || state.phase === 'failed';
+
+  /** The run's result is written to the stash as soon as it ends, so closing the browser cannot undo it. */
+  const outcome = useMemo(() => (over ? returnFromRun(loadProfile(), state.inv, won) : null), [over]);
+  useEffect(() => { if (outcome) saveProfile(outcome.profile); }, [outcome]);
 
   useEffect(() => {
     let current: Board | null = null;
@@ -54,9 +77,16 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
     return () => { gone = true; current?.destroy(); setBoard(null); };
   }, []);
 
-  async function act(action: Action) {
+  async function act(action: Action): Promise<GameState | undefined> {
     if (busy || !board) return;
-    let next = apply(state, action);
+    let next: GameState;
+    try {
+      next = apply(state, action);
+    } catch (e) {
+      setProblem((e as Error).message);
+      return;
+    }
+    setProblem('');
     setBusy(true);
     setRestPick(false);
     board.highlight(new Map());
@@ -64,8 +94,8 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
       if (e.t === 'order') setLive({ order: e.order, current: null });
       if (e.t === 'turn') setLive((l) => ({ order: l?.order ?? turnOrder(state), current: e.who }));
     });
-    // A finished free move leaves nothing else to do, so the turn ends by itself.
-    if (next.prep && next.active === FREE_MOVE && next.usedMove && !next.moving) {
+    // A free move used up leaves nothing else to do, so the turn ends by itself. Stopping it early does not.
+    if (action.type === 'move' && next.prep && next.active === FREE_MOVE && next.usedMove && !next.moving) {
       next = apply(next, { type: 'endTurn' });
       await board.play(next.events, next, () => {});
     }
@@ -77,6 +107,7 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
     // Keep aiming a half-spent move so it can be continued. A free move has nothing else to aim.
     setMode(next.phase === 'act' && (next.moving || (next.active === FREE_MOVE && !next.usedMove)) ? { half: 'move', basic: false } : null);
     setBusy(false);
+    return next;
   }
 
   function choose(id: string) {
@@ -84,11 +115,23 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
     else void act({ type: 'playCard', card: id });
   }
 
+  /** A chest opens into the loot window; other objects have their own windows. */
   async function use(k: string) {
     if (busy) return;
     const object = state.objects[k];
-    if (object.kind === 'chest' && !object.used) await act({ type: 'openChest' });
-    setUsing(k);
+    if (object.kind !== 'chest') {
+      if (!object.seen) await act({ type: 'lookAt', at: k });
+      return setUsing(k);
+    }
+    const next = object.used ? state : await act({ type: 'openChest' });
+    const id = next?.objects[k]?.container;
+    if (id) setLooking(id);
+  }
+
+  /** Opens a container's window, first ending a move that is partly spent. */
+  async function openLoot(id: string) {
+    if (state.moving && !(await act({ type: 'openLoot', container: id }))) return;
+    setLooking(id);
   }
 
   const aiming = state.phase === 'act' ? mode : null;
@@ -117,7 +160,11 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
     board.onHex = (h: Hex) => {
       if (usable.includes(key(h))) return void use(key(h));
       if (!aiming || !marks.has(key(h))) return;
-      if (aiming.half === 'move') void act({ type: 'move', basic: aiming.basic, to: h });
+      if (aiming.half === 'move') {
+        const reward = rewardLeftBehind(state, aiming.basic, h);
+        if (reward) setLeaving({ basic: aiming.basic, to: h, reward });
+        else void act({ type: 'move', basic: aiming.basic, to: h });
+      }
       else {
         const target = state.enemies.find((e) => same(e.at, h));
         if (target) void act({ type: 'attack', basic: aiming.basic, target: target.id });
@@ -131,7 +178,12 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
   const { order, current } = live ?? { order: turnOrder(state), current: state.acting };
   const tipUnit = !busy && hovered && [state.hero, ...state.enemies].find((u) => same(u.at, hovered));
   const tipObject = !busy && hovered && state.objects[key(hovered)];
-  const won = state.phase === 'extracted';
+  const tipSack = !busy && !tipUnit && hovered && Object.values(state.containers).find((c) => c.kind !== 'chest' && c.at === key(hovered));
+  const sacks = busy ? [] : openable(state).filter((c) => c.kind !== 'chest');
+  const equipped = (Object.keys(SLOTS) as Slot[]).map((slot) => inSlot(state.inv, slot)).filter((t) => t && (['attack', 'move', 'maxHp', 'restHeal'] as const).some((b) => GEAR[t.gear][b]));
+  const openButtons = sacks.map((c) => (
+    <button key={c.id} className="use" onClick={() => openLoot(c.id)}>Open {c.name}{state.moving ? ' and end movement' : ''}</button>
+  ));
 
   return (
     <div className="game">
@@ -139,8 +191,9 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
         <h1>Floor {state.floor + 1}: {FLOORS[state.floor].name}</h1>
         <Stat label="Round" value={state.round} />
         <Stat label="Health" value={`${state.hero.hp}/${state.hero.maxHp}`} />
-        <Stat label="Coins" value={state.coins} />
+        <Stat label="Coins" value={coins(state)} />
         <Stat label="XP" value={state.xp} />
+        <button onClick={() => setLooking('')}>Inventory</button>
         <button onClick={() => setSettingsOpen(true)}>Settings</button>
       </header>
 
@@ -148,10 +201,10 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
 
       <aside>
         <TurnOrder order={order} current={current} round={state.round} />
-        {state.items.length > 0 && (
+        {equipped.length > 0 && (
           <section>
-            <h2>Items</h2>
-            <ul className="items">{state.items.map((i) => <li key={i}><strong>{ITEMS[i].name}</strong><span>{ITEMS[i].text}</span></li>)}</ul>
+            <h2>Equipped</h2>
+            <ul className="items">{equipped.map((t) => <li key={t!.uid}><strong>{GEAR[t!.gear].name}</strong><span>{GEAR[t!.gear].text}</span></li>)}</ul>
           </section>
         )}
         <Log lines={state.log} />
@@ -163,6 +216,7 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
             <div className="bar">
               <p>{restPick ? 'Long rest: choose a discarded card to lose.' : state.prep ? 'Prep room: move freely and use what you find. Once you step on the door, you cannot come back.' : state.hand.length ? 'Choose a card to play.' : 'Your hand is empty. Rest to recover your discarded cards.'}</p>
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
+              {openButtons}
               {restPick
                 ? <button onClick={() => setRestPick(false)}>Cancel</button>
                 : canRest(state) && (
@@ -227,11 +281,13 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
             <div className="bar">
               <p>{hint(state, aiming, marks.size)}</p>
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
+              {openButtons}
               {hasEffect && (
                 <button disabled={busy} onClick={() => act(aiming!.half === 'attack' ? { type: 'attack', basic: false, target: null } : { type: 'move', basic: false, to: state.hero.at })}>
                   {aimedHalf!.shield ? `Gain Shield ${aimedHalf!.shield}` : `Heal ${aimedHalf!.heal}`} without {aiming!.half === 'attack' ? 'attacking' : 'moving'}
                 </button>
               )}
+              {state.moving && <button disabled={busy} title="Give up the rest of this move. You can still attack if you have not yet." onClick={() => act({ type: 'stopMoving' })}>End movement early</button>}
               {canDescend(state) && <button className="exit" disabled={busy} onClick={() => act({ type: 'descend' })}>Go down to floor {state.floor + 2}</button>}
               {canExtract(state) && <button className="exit" disabled={busy} onClick={() => act({ type: 'extract' })}>Extract</button>}
               <button disabled={busy} onClick={() => act({ type: 'endTurn' })}>End turn</button>
@@ -252,6 +308,7 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
             </div>
           </>
         )}
+        {problem && <p className="problem" role="alert">{problem}</p>}
         <p className="piles">
           <span>Hand: {state.hand.length}</span>
           <span>Discarded: {names(state.discard)}</span>
@@ -269,23 +326,37 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
         </Tip>
       )}
 
+      {tipSack && board && (
+        <Tip at={board.screenOf(hovered)}>
+          <h3>{tipSack.name}</h3>
+          <p>Stand on it with your move finished, then open it.</p>
+        </Tip>
+      )}
+
+      {looking !== null && <InventoryWindow state={state} container={looking || null} busy={busy} act={act} onClose={() => {
+        // An emptied sack disappears once its window closes.
+        if (looking) void act({ type: 'closeLoot', container: looking });
+        setLooking(null);
+      }} />}
       {using && state.objects[using] && <PrepDialog object={state.objects[using]} state={state} busy={busy} act={act} onClose={() => setUsing(null)} />}
+      {leaving && <ConfirmLeave reward={leaving.reward} onClose={() => setLeaving(null)} onYes={() => { setLeaving(null); void act({ type: 'move', basic: leaving.basic, to: leaving.to }); }} />}
       {confirming && <ConfirmCard id={confirming} onClose={() => setConfirming(null)} onYes={() => { setConfirming(null); void act({ type: 'playCard', card: confirming }); }} />}
       {settingsOpen && <SettingsDialog settings={settings} change={setSettings} onClose={() => setSettingsOpen(false)} />}
 
-      {(won || state.phase === 'failed') && (
+      {over && outcome && (
         <div className="overlay">
           <div className="result" role="dialog" aria-label="Run over">
             <h2>{won ? 'You made it out' : 'You did not make it out'}</h2>
-            <p>{won ? 'You keep everything you found.' : `${state.failReason} Everything you carried is lost.`}</p>
+            <p>{won ? 'You keep everything you carried.' : `${state.failReason} Everything you carried is lost, except your starting deckbox, class cards and sleeved cards.`}</p>
             <dl>
-              <dt>Coins kept</dt><dd>{won ? state.coins : `0 of ${state.coins}`}</dd>
+              <dt>Coins kept</dt><dd>{won ? coins(state) : `0 of ${coins(state)}`}</dd>
               <dt>Experience kept</dt><dd>{won ? state.xp : `${keptXp(state)} of ${state.xp}`}</dd>
               <dt>Floor reached</dt><dd>{state.floor + 1}</dd>
               <dt>Rounds</dt><dd>{state.round}</dd>
             </dl>
-            <p className="dim">Runs do not change the stash yet: what you find is not kept.</p>
-            <button className="exit" autoFocus onClick={onLeave}>Return to the stash</button>
+            {!won && outcome.lost.length > 0 && <p className="dim">Lost: {outcome.lost.join(', ')}.</p>}
+            <p className="dim">Experience is not kept between runs yet.</p>
+            <button className="exit" autoFocus onClick={() => onLeave(returnNotice(won, outcome))}>Return to the stash</button>
           </div>
         </div>
       )}
@@ -296,6 +367,7 @@ function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: (
 const names = (ids: string[]) => (ids.length ? ids.map((id) => CARDS[id].name).join(', ') : 'none');
 
 const useLabel = (o: PrepObject) => (o.kind === 'chest' && o.used ? 'Look in chest' : OBJECTS[o.kind].use);
+
 
 function hint(s: GameState, mode: Mode, options: number): string {
   if (s.moving && mode?.half === 'move') return `${s.moving.left} movement left. Click a blue hex to keep moving.`;

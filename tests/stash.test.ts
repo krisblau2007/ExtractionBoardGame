@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { HERO } from '../src/engine/data';
+import { CARDS, HERO } from '../src/engine/data';
 import { newRun } from '../src/engine/game';
 import {
-  addTestItems, applySleeve, bagGrid, CLASS_CARD_LIMIT, deck, findSpace, footprint, GEAR, inBox, inGrid, inSlot, move,
-  newProfile, removeSleeve, repair, toggleClassCard, whyNot, type Profile, type Thing, type Where,
+  addTestItems, applySleeve, DEBUG, bagGrid, CLASS_CARD_LIMIT, deck, findSpace, footprint, GEAR, inBox, inGrid, inSlot, move,
+  newProfile, packForRun, removeSleeve, repair, toggleClassCard, whyNot, type Profile, type Thing, type Where,
 } from '../src/engine/stash';
 
 const find = (p: Profile, gear: string) => p.things.find((t) => t.gear === gear)!;
@@ -51,15 +51,18 @@ describe('a new character', () => {
   });
 
   it('starts a run with the deckbox as the hand', () => {
-    expect(newRun(1, deck(newProfile())).hand).toEqual(HERO.deck);
+    const hand = newRun(1, packForRun(newProfile())).hand;
+    expect([...hand].sort()).toEqual([...HERO.deck].sort());
+    // Fastest initiative on the left.
+    expect(hand.map((c) => CARDS[c].initiative)).toEqual(hand.map((c) => CARDS[c].initiative).sort((a, b) => a - b));
   });
 });
 
 describe('the stash grid', () => {
   const p = addTestItems(newProfile());
 
-  it('places test items without overlapping', () => {
-    expect(p.things.length).toBe(25);
+  it('places the test items from debug.json without overlapping', () => {
+    expect(p.things.length).toBe(1 + DEBUG.testItems.length + DEBUG.testCards.length + Math.ceil(DEBUG.testCoins / 99));
     checkGrids(p);
   });
 

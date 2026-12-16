@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CARDS, ITEMS, REWARDS } from '../engine/data';
-import { menderPrice } from '../engine/game';
+import { CARDS, REWARDS } from '../engine/data';
+import { coins as coinsOf, menderPrice } from '../engine/game';
+import { dropName, priceOf } from '../engine/loot';
+import { GEAR } from '../engine/stash';
 import type { Action, GameState, ObjectKind, PrepObject } from '../engine/types';
 import { CardFace } from './CardFace';
 
 export const OBJECTS: Record<ObjectKind, { name: string; use: string; about: string }> = {
-  chest: { name: 'Chest', use: 'Open chest', about: 'Holds an item, a card or coins.' },
+  chest: { name: 'Chest', use: 'Open chest', about: 'Holds random loot: items, cards and coins.' },
   shop: { name: 'Shop', use: 'Visit shop', about: 'Sells items for coins.' },
   shrine: { name: 'Healing shrine', use: 'Use shrine', about: 'Heals you and restores a lost card for free, once.' },
   mender: { name: 'Mender', use: 'Visit mender', about: 'Sells healing and lost cards. Prices rise with every purchase.' },
@@ -22,11 +24,12 @@ export function Modal({ title, onClose, children }: { title: string; onClose: ()
   );
 }
 
-/** The window for a prep room object. A chest is opened before this is shown. */
+/** The window for a prep room object. A chest opens into the loot window instead. */
 export function PrepDialog({ object, state, busy, act, onClose }: {
   object: PrepObject; state: GameState; busy: boolean; act: (a: Action) => void; onClose: () => void;
 }) {
-  const { hero, coins, lost } = state;
+  const { hero, lost } = state;
+  const coins = coinsOf(state);
   const full = hero.hp >= hero.maxHp;
   const cards = (onPick: (id: string) => void, disabled: boolean) => (
     <div className="hand">
@@ -37,28 +40,14 @@ export function PrepDialog({ object, state, busy, act, onClose }: {
   );
   return (
     <Modal title={OBJECTS[object.kind].name} onClose={onClose}>
-      {object.kind === 'chest' && object.loot && (
-        <>
-          <p>The chest held:</p>
-          {object.loot.kind === 'coins' && <p className="found">{object.loot.amount} coins</p>}
-          {object.loot.kind === 'item' && <p className="found">{ITEMS[object.loot.id].name}<small>{ITEMS[object.loot.id].text}</small></p>}
-          {object.loot.kind === 'card' && (
-            <>
-              <div className="hand"><div className="card"><CardFace card={CARDS[object.loot.id]} state={state} /></div></div>
-              <p>It has been added to your hand.</p>
-            </>
-          )}
-        </>
-      )}
-
       {object.kind === 'shop' && (
         <>
-          <p>You have {coins} coins.</p>
+          <p>You have {coins} coins. What you buy goes in your backpack, or your pockets.</p>
           <ul className="stock">
-            {object.stock!.map(({ item, sold }) => (
-              <li key={item}>
-                <div><strong>{ITEMS[item].name}</strong><span>{ITEMS[item].text}</span></div>
-                <button disabled={busy || sold || coins < ITEMS[item].price} onClick={() => act({ type: 'buyItem', item })}>{sold ? 'Bought' : `${ITEMS[item].price} coins`}</button>
+            {object.stock!.map(({ drop, sold }, index) => (
+              <li key={index}>
+                <div><strong>{dropName(drop)}</strong><span>{drop.card ? 'A card to find a place for in your deckbox.' : GEAR[drop.gear].text}</span></div>
+                <button disabled={busy || sold || coins < priceOf(drop)} onClick={() => act({ type: 'buyItem', index })}>{sold ? 'Bought' : `${priceOf(drop)} coins`}</button>
               </li>
             ))}
           </ul>
@@ -88,6 +77,18 @@ export function PrepDialog({ object, state, busy, act, onClose }: {
         </>
       )}
       <div className="buttons"><button onClick={onClose}>Close</button></div>
+    </Modal>
+  );
+}
+
+export function ConfirmLeave({ reward, onYes, onClose }: { reward: ObjectKind; onYes: () => void; onClose: () => void }) {
+  return (
+    <Modal title="Leave without your reward?" onClose={onClose}>
+      <p>You have not taken the reward from the {OBJECTS[reward].name.toLowerCase()} yet. Once you step on the door, the prep room and its reward are gone.</p>
+      <div className="buttons">
+        <button autoFocus onClick={onClose}>Stay</button>
+        <button className="exit" onClick={onYes}>Leave anyway</button>
+      </div>
     </Modal>
   );
 }

@@ -1,11 +1,21 @@
+import debugJson from '../data/debug.json';
 import gearJson from '../data/gear.json';
 import { CARDS, HERO } from './data';
 
 /** The outpost side of the game: the stash, what the hero wears and the cards they own. Pure data, so it can be saved as JSON. */
 
-export type GearKind = 'deckbox' | 'backpack' | 'weapon' | 'shield' | 'held' | 'helmet' | 'body-armour' | 'boots' | 'ring' | 'amulet' | 'sleeve' | 'card';
-export interface Gear {
+export type GearKind = 'deckbox' | 'backpack' | 'weapon' | 'shield' | 'held' | 'helmet' | 'body-armour' | 'boots' | 'ring' | 'amulet' | 'sleeve' | 'coins' | 'card';
+export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
+/** What equipped gear adds to the hero. */
+export type Bonus = 'attack' | 'move' | 'maxHp' | 'restHeal';
+export interface Gear extends Partial<Record<Bonus, number>> {
   id: string; name: string; kind: GearKind; text: string;
+  /** Sets how often it drops and its default shop price. Common if not given. */
+  rarity?: Rarity;
+  /** Shop price, if it differs from its rarity's price. */
+  price?: number;
+  /** How many fit in one space, such as 99 coins. */
+  stack?: number;
   /** Size in grid cells, before turning. */
   w: number; h: number;
   /** Cards a deckbox holds, class cards included. */
@@ -20,6 +30,8 @@ export interface Gear {
   value?: number;
 }
 export const GEAR: Record<string, Gear> = Object.fromEntries((gearJson as Gear[]).map((g) => [g.id, g]));
+/** Testing aids. Turn them off with "enabled": false in debug.json. */
+export const DEBUG = debugJson;
 
 export const STASH_SIZE = { w: 10, h: 12 };
 export const POCKETS = 2;
@@ -54,8 +66,8 @@ export type Where =
   | { slot: Slot }
   | { box: string };
 
-/** One item. Found cards are items; class cards are not, since they can never be lost. */
-export interface Thing { uid: string; gear: string; card?: string; sleeved?: boolean; at: Where }
+/** One item. Found cards are items; class cards are not, since they can never be lost. `count` is for stacks such as coins. */
+export interface Thing { uid: string; gear: string; card?: string; sleeved?: boolean; count?: number; at: Where }
 
 export interface Profile {
   version: 1;
@@ -66,6 +78,10 @@ export interface Profile {
   classCards: string[];
   /** Class cards chosen to fill the equipped deckbox. */
   chosen: string[];
+  /** During a run: what the hero carries, without the stash, which cannot be reached. */
+  run?: boolean;
+  /** Grids other than the stash, pockets and backpacks, such as loot containers during a run, with their sizes. */
+  grids?: Record<string, { w: number; h: number }>;
 }
 
 export function newProfile(): Profile {
@@ -74,23 +90,20 @@ export function newProfile(): Profile {
   return p;
 }
 
-/** Items for trying out the stash until they can be found in the dungeon. */
+/** The items, cards and coins listed in debug.json, for testing. */
 export function addTestItems(prev: Profile): Profile {
   const p = structuredClone(prev);
-  const found = ['cinder-volley', 'siphon-blade', 'stalwart-stance', 'reckless-charge'];
-  const gearList = [
-    'frame-pack', 'rucksack', 'satchel', 'vault-deckbox', 'reinforced-deckbox', 'warmaul', 'shortsword', 'buckler',
-    'scale-coat', 'iron-cap', 'treads', 'lantern', 'copper-ring', 'bone-ring', 'cog-amulet',
-    'sleeve', 'sleeve', 'sleeve', 'sleeve', 'sleeve', 'card', 'card', 'card', 'card',
-  ];
-  for (const gear of gearList) {
+  const add = (gear: string, extra: Partial<Thing>) => {
     const at = findSpace(p, gear, 'stash');
-    if (at) create(p, gear, at, gear === 'card' ? { card: found.shift() } : {});
-  }
+    if (at) create(p, gear, at, extra);
+  };
+  for (const gear of DEBUG.testItems) add(gear, {});
+  for (const card of DEBUG.testCards) add('card', { card });
+  for (let left = DEBUG.testCoins; left > 0; left -= stackMax('coins')) add('coins', { count: Math.min(left, stackMax('coins')) });
   return p;
 }
 
-function create(p: Profile, gear: string, at: Where, extra: Partial<Thing> = {}): Thing {
+export function create(p: Profile, gear: string, at: Where, extra: Partial<Thing> = {}): Thing {
   const t: Thing = { uid: `t${p.next++}`, gear, at, ...extra };
   p.things.push(t);
   return t;
@@ -126,7 +139,8 @@ export function capacity(p: Profile, box = inSlot(p, 'deckbox')!) {
 }
 
 export function gridSize(p: Profile, grid: string): { w: number; h: number } | null {
-  if (grid === 'stash') return STASH_SIZE;
+  if (grid === 'stash') return p.run ? null : STASH_SIZE;
+  if (p.grids?.[grid]) return p.grids[grid];
   if (/^pocket-\d+$/.test(grid)) return Number(grid.slice(7)) < POCKETS ? POCKET_SIZE : null;
   const bag = grid.startsWith('bag:') ? thing(p, grid.slice(4)) : undefined;
   return bag ? GEAR[bag.gear].grid ?? null : null;
@@ -137,10 +151,52 @@ export const footprint = (t: Thing | string, turned: boolean) => {
   return turned ? { w: g.h, h: g.w } : { w: g.w, h: g.h };
 };
 
+export const countOf = (t: Thing) => t.count ?? 1;
+export const stackMax = (gear: string) => GEAR[gear].stack ?? 1;
+export const gridOf = (at: Where) => ('grid' in at ? at.grid : null);
+
+/** The backpack's grid and the pockets: where carried items go, in the order they are filled. */
+export function carryGrids(p: Profile): string[] {
+  const bag = inSlot(p, 'backpack');
+  return [...(bag ? [bagGrid(bag)] : []), ...Array.from({ length: POCKETS }, (_, i) => `pocket-${i}`)];
+}
+
+/** Where an item pushed out of a slot goes: the stash, or during a run the backpack and pockets. */
+const spillGrids = (p: Profile) => (p.run ? carryGrids(p) : ['stash']);
+const noRoomIn = (p: Profile, name: string) =>
+  p.run ? `There is no room in your backpack or pockets for the ${name}.` : `Not enough space in the stash for the ${name}.`;
+
+/** Whether the item goes with the hero into the dungeon: equipped, in the pockets or backpack, or in the deckbox. */
+export function carried(p: Profile, t: Thing): boolean {
+  if ('slot' in t.at) return true;
+  if ('box' in t.at) return inSlot(p, 'deckbox')?.uid === t.at.box;
+  if (t.at.grid.startsWith('bag:')) return inSlot(p, 'backpack')?.uid === t.at.grid.slice(4);
+  return t.at.grid.startsWith('pocket-');
+}
+
+/** Total of a stackable item, such as coins, in these grids. */
+export const countIn = (p: Profile, grids: string[], gear: string) =>
+  p.things.filter((t) => t.gear === gear && grids.includes(gridOf(t.at) ?? '')).reduce((sum, t) => sum + countOf(t), 0);
+
+/** Total bonus from equipped gear. */
+export const gearBonus = (p: Profile, stat: Bonus) =>
+  (Object.keys(SLOTS) as Slot[]).reduce((sum, slot) => sum + (GEAR[inSlot(p, slot)?.gear ?? '']?.[stat] ?? 0), 0);
+
+/** The first free spot in any of these grids, in order. */
+export function findSpaceIn(p: Profile, gear: string, grids: string[], ignore?: string): Where | null {
+  for (const grid of grids) {
+    const at = findSpace(p, gear, grid, ignore);
+    if (at) return at;
+  }
+  return null;
+}
+
 /** The first free spot in a grid, trying each way round. */
 export function findSpace(p: Profile, gear: string, grid: string, ignore?: string): Where | null {
   const size = gridSize(p, grid);
   if (!size) return null;
+  // A backpack never goes inside one.
+  if (GEAR[gear].grid && grid.startsWith('bag:')) return null;
   for (const turned of [false, true]) {
     for (let y = 0; y < size.h; y++) {
       for (let x = 0; x < size.w; x++) {
@@ -178,7 +234,7 @@ export function whyNot(p: Profile, uid: string, to: Where): string | null {
   if (inSlot(p, 'deckbox') === t && !('slot' in to && to.slot === 'deckbox')) {
     return 'You always need a deckbox. To change it, drop another deckbox on this slot.';
   }
-  if ('grid' in to) return roomAt(p, t.gear, to, uid);
+  if ('grid' in to) return stackAt(p, t, to) ? null : roomAt(p, t.gear, to, uid);
 
   if ('slot' in to) {
     const plan = slotPlan(p, t, to.slot);
@@ -189,6 +245,8 @@ export function whyNot(p: Profile, uid: string, to: Where): string | null {
   const box = thing(p, to.box);
   if (!box || GEAR[box.gear].kind !== 'deckbox') return 'That is not a deckbox.';
   if ('box' in t.at && t.at.box === to.box) return null;
+  const equipped = inSlot(p, 'deckbox') === box;
+  if (inBox(p, to.box).some((o) => o.card === t.card) || (equipped && p.chosen.includes(t.card!))) return 'That card is already in the deckbox.';
   const used = inBox(p, to.box).length + (inSlot(p, 'deckbox') === box ? p.chosen.length : 0);
   if (used >= capacity(p, box)) return 'The deckbox is full.';
   return null;
@@ -224,25 +282,77 @@ function slotPlan(p: Profile, t: Thing, slot: Slot): string | [Thing, Where][] {
     if ('grid' in from && from.grid !== bagGrid(d) && !roomAt(q, d.gear, from, d.uid)) free(from);
     else if ('slot' in from && takes(from.slot, d.gear) && !inSlot(q, from.slot)) free(from);
     else {
-      const spot = findSpace(q, d.gear, 'stash', d.uid);
-      if (!spot) return `Not enough space in the stash for the ${GEAR[d.gear].name}.`;
+      const spot = findSpaceIn(q, d.gear, spillGrids(q).filter((g) => g !== bagGrid(d)), d.uid);
+      if (!spot) return noRoomIn(p, GEAR[d.gear].name);
       free(spot);
     }
   }
   return moves;
 }
 
-/** Moves an item, moving whatever is in the way of a slot. Throws if it cannot. */
+/** What equipping `uid` in `slot` would push out: the item there, and a two-handed item in the other hand. */
+export function displaced(p: Profile, uid: string, slot: Slot): Thing[] {
+  const plan = slotPlan(p, thing(p, uid)!, slot);
+  return typeof plan === 'string' ? [] : plan.map(([d]) => d);
+}
+
+/** The stack at this spot that the held stack can join, if any. */
+function stackAt(p: Profile, t: Thing, to: { grid: string; x: number; y: number }): Thing | undefined {
+  if (!GEAR[t.gear].stack) return undefined;
+  return inGrid(p, to.grid).find((o) => o.uid !== t.uid && o.gear === t.gear && 'grid' in o.at && o.at.x === to.x && o.at.y === to.y && countOf(o) < stackMax(o.gear));
+}
+
+/** Moves an item, moving whatever is in the way of a slot. A stack dropped on a stack joins it. Throws if it cannot. */
 export function move(prev: Profile, uid: string, to: Where): Profile {
   const why = whyNot(prev, uid, to);
   if (why) throw new Error(why);
   const p = structuredClone(prev);
   const t = thing(p, uid)!;
+  const onto = 'grid' in to ? stackAt(p, t, to) : undefined;
+  if (onto) {
+    join(p, t, onto);
+    return p;
+  }
   if ('slot' in to) {
     for (const [d, at] of slotPlan(p, t, to.slot) as [Thing, Where][]) thing(p, d.uid)!.at = at;
   }
   t.at = to;
   return p;
+}
+
+/** Adds as much of stack `t` to `onto` as fits. `t` is gone if all of it fits. */
+function join(p: Profile, t: Thing, onto: Thing) {
+  const n = Math.min(countOf(t), stackMax(onto.gear) - countOf(onto));
+  onto.count = countOf(onto) + n;
+  t.count = countOf(t) - n;
+  if (!t.count) p.things = p.things.filter((o) => o !== t);
+}
+
+/**
+ * Moves an item to the first room in these grids, in order: Ctrl+click and "Take all". Stacks top up
+ * existing stacks first. Part of a stack may move when the rest does not fit. Throws if nothing moves.
+ */
+export function stow(prev: Profile, uid: string, grids: string[]): Profile {
+  const p = structuredClone(prev);
+  const t = thing(p, uid);
+  if (!t) throw new Error('That item is gone.');
+  if (inSlot(p, 'deckbox') === t) throw new Error('You always need a deckbox. To change it, drop another deckbox on this slot.');
+  const name = fullName(t);
+  const targets = grids.filter((g) => g !== bagGrid(t) && g !== gridOf(t.at));
+  const before = countOf(t);
+  if (GEAR[t.gear].stack) {
+    for (const o of targets.flatMap((g) => inGrid(p, g))) {
+      if (o.gear === t.gear && countOf(o) < stackMax(o.gear)) join(p, t, o);
+      if (!p.things.includes(t)) return p;
+    }
+  }
+  const at = findSpaceIn(p, t.gear, targets, t.uid);
+  if (at) {
+    t.at = at;
+    return p;
+  }
+  if (countOf(t) < before) return p;
+  throw new Error(p.run && grids.every((g) => !g.startsWith('loot:')) ? `There is no room in your backpack or pockets for the ${name}.` : `There is no room for the ${name}.`);
 }
 
 export function whyNotSleeve(p: Profile, sleeve: string, card: string): string | null {
@@ -263,12 +373,12 @@ export function applySleeve(prev: Profile, sleeve: string, card: string): Profil
   return p;
 }
 
-/** Takes the sleeve off a card and puts it in free stash space. Throws if it cannot. */
+/** Takes the sleeve off a card and puts it in free space: the stash, or during a run the backpack and pockets. Throws if it cannot. */
 export function removeSleeve(prev: Profile, card: string): Profile {
   const c = thing(prev, card);
   if (!c?.sleeved) throw new Error('That card has no sleeve.');
-  const spot = findSpace(prev, 'sleeve', 'stash');
-  if (!spot) throw new Error('Not enough space in the stash for the sleeve.');
+  const spot = findSpaceIn(prev, 'sleeve', spillGrids(prev));
+  if (!spot) throw new Error(noRoomIn(prev, 'sleeve'));
   const p = structuredClone(prev);
   thing(p, card)!.sleeved = false;
   create(p, 'sleeve', spot);
@@ -299,11 +409,11 @@ export function toggleClassCard(prev: Profile, card: string): Profile {
 /** A short description of a card, for tooltips. */
 const KIND_NAMES: Record<GearKind, string> = {
   deckbox: 'Deckbox', backpack: 'Backpack', weapon: 'One-handed weapon', shield: 'Shield (one hand)', held: 'Held item (one hand)',
-  helmet: 'Helmet', 'body-armour': 'Body armour', boots: 'Boots', ring: 'Ring', amulet: 'Amulet', sleeve: 'Sleeve', card: 'Found card',
+  helmet: 'Helmet', 'body-armour': 'Body armour', boots: 'Boots', ring: 'Ring', amulet: 'Amulet', sleeve: 'Sleeve', coins: 'Coins', card: 'Found card',
 };
 
 /** The full name of a thing, as shown in its tooltip. */
-export const fullName = (t: Thing) => (t.card ? CARDS[t.card].name : GEAR[t.gear].name);
+export const fullName = (t: Thing) => (t.card ? CARDS[t.card].name : GEAR[t.gear].stack ? `${countOf(t)} ${GEAR[t.gear].name.toLowerCase()}` : GEAR[t.gear].name);
 
 /** What sort of thing it is, for tooltips: "Two-handed weapon", "Sleeved card" and so on. */
 export function typeName(t: Thing): string {
@@ -320,4 +430,58 @@ export function cardSummary(id: string): string {
   const c = CARDS[id];
   const attack = c.attack ? `Attack ${c.attack.amount}${c.attack.range > 1 ? `, range ${c.attack.range}` : ''}` : 'No attack';
   return `${c.name} (initiative ${c.initiative}): ${attack}; Move ${c.move.amount}`;
+}
+
+// ---- Runs -------------------------------------------------------------------
+
+/** What the hero takes into the dungeon: everything carried, without the stash. */
+export function packForRun(p: Profile): Profile {
+  const kit = structuredClone(p);
+  kit.things = kit.things.filter((t) => carried(p, t));
+  kit.run = true;
+  kit.grids = {};
+  return kit;
+}
+
+/** The profile after a run, and the names of what was lost or put in the stash. */
+export interface RunOutcome { profile: Profile; lost: string[]; stashed: string[] }
+
+/**
+ * Brings the hero home. After extracting, everything carried stays where it is. After failing, all of it
+ * is lost except the starting deckbox, which is equipped again, class cards and sleeved cards. Sleeved
+ * cards go in the starting deckbox, or the stash if it is full.
+ */
+export function returnFromRun(home: Profile, kit: Profile, extracted: boolean): RunOutcome {
+  const p = structuredClone(home);
+  p.next = Math.max(home.next, kit.next);
+  p.things = p.things.filter((t) => !carried(home, t));
+  const brought = kit.things.filter((t) => !gridOf(t.at)?.startsWith('loot:')).map((t) => structuredClone(t));
+  if (extracted) {
+    p.things.push(...brought);
+    return { profile: p, lost: [], stashed: [] };
+  }
+
+  const lost: string[] = [];
+  const stashed: string[] = [];
+  let starter = p.things.find((t) => GEAR[t.gear].starter) ?? brought.find((t) => GEAR[t.gear].starter);
+  if (starter && !p.things.includes(starter)) p.things.push(starter);
+  if (!starter) starter = create(p, 'starter-deckbox', { slot: 'deckbox' });
+  starter.at = { slot: 'deckbox' };
+  for (const t of brought) {
+    if (t === starter) continue;
+    if (!(t.card && t.sleeved)) {
+      lost.push(fullName(t));
+      continue;
+    }
+    if (p.chosen.length + inBox(p, starter.uid).length < capacity(p, starter)) {
+      p.things.push({ ...t, at: { box: starter.uid } });
+      continue;
+    }
+    const spot = findSpace(p, 'card', 'stash');
+    if (spot) {
+      p.things.push({ ...t, at: spot });
+      stashed.push(fullName(t));
+    } else lost.push(`${fullName(t)} (sleeved, but there was no room for it)`);
+  }
+  return { profile: p, lost, stashed };
 }

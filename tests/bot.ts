@@ -1,6 +1,8 @@
 import { enemyPath, heroReach, inReach, routes, tileAt, type Step } from '../src/engine/board';
-import { CARDS, ENEMIES, FREE_MOVE, ITEMS } from '../src/engine/data';
-import { apply, attackHalf, canDescend, canExtract, canRest, canUse, menderPrice, moveHalf } from '../src/engine/game';
+import { CARDS, ENEMIES, FREE_MOVE } from '../src/engine/data';
+import { apply, attackHalf, canDescend, canExtract, canRest, canUse, coins, menderPrice, moveHalf, openable } from '../src/engine/game';
+import { priceOf } from '../src/engine/loot';
+import { carryGrids, findSpaceIn } from '../src/engine/stash';
 import { distance, key, parseKey, same, type Hex } from '../src/engine/hex';
 import type { Action, GameState, Unit } from '../src/engine/types';
 
@@ -28,6 +30,8 @@ export function botAction(s: GameState): Action {
   if (s.phase === 'choose') return choose(s, ctx);
   if (canDescend(s)) return { type: 'descend' };
   if (canExtract(s)) return { type: 'extract' };
+  const loot = lootHere(s);
+  if (loot) return loot;
   return bestPlan(s, ctx).steps[0] ?? { type: 'endTurn' };
 }
 
@@ -41,7 +45,8 @@ const W = {
   lost: 9,
   /** Per hex closer to the goal. */
   goal: 2,
-  coin: 0.3,
+  /** Ending a move on a loot sack or cache. */
+  coin: 1.5,
   /** Damage that could come next round, as a share of damage taken now. */
   threat: 0.25,
   /** Reaching the stairs or extraction. */
@@ -195,7 +200,7 @@ function walks(v: GameState, foes: Unit[]): Walk[] {
   }
   for (const o of options) {
     for (const [k, r] of heroReach(at, o.left, o.jump)) {
-      const coins = (o.jump ? [r.path[r.path.length - 1]] : r.path).reduce((sum, h) => sum + (v.loot[key(h)] ?? 0), 0);
+      const coins = Object.values(v.containers).some((c) => c.kind !== 'chest' && c.at === k) ? 1 : 0;
       out.push({ step: { type: 'move', basic: o.basic, to: parseKey(k) }, to: parseKey(k), trap: r.trap ? 3 : 0, coins, ...o.bonus });
     }
   }
@@ -334,16 +339,35 @@ function defend(s: GameState): Action {
 function prepErrand(s: GameState): { at: string; action: Action } | null {
   if (!s.prep || (s.phase !== 'choose' && s.phase !== 'act')) return null;
   for (const [at, o] of Object.entries(s.objects)) {
+    if (o.kind === 'chest' && o.container && works(s, { type: 'takeAll', container: o.container })) return { at, action: { type: 'takeAll', container: o.container } };
     if (o.used) continue;
     if (o.kind === 'chest') return { at, action: { type: 'openChest' } };
     if (o.kind === 'shrine') return { at, action: { type: 'useShrine', recover: s.lost[0] ?? null } };
-    const buy = o.stock?.find((i) => !i.sold && ITEMS[i.item].price <= s.coins);
-    if (buy) return { at, action: { type: 'buyItem', item: buy.item } };
-    if (o.kind === 'mender' && s.lost.length && menderPrice(s, 'card') <= s.coins) return { at, action: { type: 'buyCard', card: s.lost[0] } };
-    if (o.kind === 'mender' && s.hero.hp <= s.hero.maxHp - 3 && menderPrice(s, 'heal') <= s.coins) return { at, action: { type: 'buyHealing' } };
+    const buy = o.stock?.findIndex((i) => !i.sold && priceOf(i.drop) <= coins(s) && findSpaceIn(s.inv, i.drop.gear, carryGrids(s.inv)));
+    if (buy !== undefined && buy >= 0) return { at, action: { type: 'buyItem', index: buy } };
+    if (o.kind === 'mender' && s.lost.length && menderPrice(s, 'card') <= coins(s)) return { at, action: { type: 'buyCard', card: s.lost[0] } };
+    if (o.kind === 'mender' && s.hero.hp <= s.hero.maxHp - 3 && menderPrice(s, 'heal') <= coins(s)) return { at, action: { type: 'buyHealing' } };
   }
   return null;
 }
+
+/** Takes what fits from a loot sack or cache the hero is standing on. */
+function lootHere(s: GameState): Action | null {
+  for (const c of openable(s)) {
+    const a: Action = { type: 'takeAll', container: c.id };
+    if (c.kind !== 'chest' && works(s, a)) return a;
+  }
+  return null;
+}
+
+const works = (s: GameState, a: Action) => {
+  try {
+    apply(s, a);
+    return true;
+  } catch {
+    return false;
+  }
+};
 
 export function playRun(start: GameState, check: (s: GameState) => void = () => {}): { s: GameState; actions: Action[] } {
   let s = start;

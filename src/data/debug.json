@@ -1,0 +1,10 @@
+{
+  "enabled": true,
+  "testItems": [
+    "frame-pack", "rucksack", "satchel", "vault-deckbox", "reinforced-deckbox", "warmaul", "shortsword", "honed-edge", "buckler",
+    "scale-coat", "plated-vest", "iron-cap", "treads", "servo-greaves", "lantern", "field-kit", "copper-ring", "bone-ring", "cog-amulet",
+    "sleeve", "sleeve", "sleeve", "sleeve", "sleeve"
+  ],
+  "testCards": ["cinder-volley", "siphon-blade", "stalwart-stance", "reckless-charge"],
+  "testCoins": 150
+}

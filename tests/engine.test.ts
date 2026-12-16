@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { canSee, heroReach, inReach } from '../src/engine/board';
-import { CARDS, FLOORS, FREE_MOVE, HERO, ITEMS, MODIFIERS, REWARDS } from '../src/engine/data';
-import { apply, attackHalf, canExtract, effectTotal, keptXp, menderPrice, modified, moveHalf, newRun, turnOrder } from '../src/engine/game';
+import { CARDS, FLOORS, FREE_MOVE, HERO, MODIFIERS, REWARDS } from '../src/engine/data';
+import { apply, attackHalf, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
+import { carryGrids, create, inGrid, newProfile, packForRun, type Slot } from '../src/engine/stash';
 import { distance, key, neighbors, parseKey, round, same, type Hex } from '../src/engine/hex';
 import type { Action, GameState, ObjectKind, Unit } from '../src/engine/types';
 import { playRun } from './bot';
@@ -10,7 +11,9 @@ import { playRun } from './bot';
 function arena(edit: (s: GameState) => void = () => {}): GameState {
   const s = newRun(1);
   s.tiles = {};
-  s.loot = {};
+  s.containers = {};
+  s.inv.grids = {};
+  s.inv.things = s.inv.things.filter((t) => !('grid' in t.at && t.at.grid.startsWith('loot:')));
   s.hidden = [];
   s.enemies = [];
   for (let q = -5; q <= 5; q++) for (let r = -5; r <= 5; r++) s.tiles[key({ q, r })] = { kind: 'floor', revealed: true };
@@ -18,6 +21,9 @@ function arena(edit: (s: GameState) => void = () => {}): GameState {
   edit(s);
   return s;
 }
+/** Puts a stack of coins in the first pocket. */
+export const giveCoins = (s: GameState, n: number) => { create(s.inv, 'coins', { grid: 'pocket-0', x: 0, y: 0, turned: false }, { count: n }); };
+export const equip = (s: GameState, gear: string, slot: Slot) => create(s.inv, gear, { slot });
 const foe = (type: string, at: Hex, hp = 50): Unit => ({ id: `${type}@${key(at)}`, type, at, hp, maxHp: hp, effects: [] });
 /** Applies actions, taking every hit in full. */
 const run = (s: GameState, ...actions: Action[]) => actions.reduce((t, a) => {
@@ -57,7 +63,7 @@ describe('floors', () => {
     s.tiles[k].revealed = true;
     s.hero.at = parseKey(k);
     s.hero.hp = 7;
-    s.coins = 4;
+    giveCoins(s, 4);
     s.discard = ['arc-crossbow', 'bulwark-surge'];
     s.hand = ['rivet-lance', 'thruster-leap'];
     return apply(s, { type: 'playCard', card: 'rivet-lance' });
@@ -74,7 +80,7 @@ describe('floors', () => {
 
   it('carry health, cards and coins down, into a prep room', () => {
     const s = apply(onStairs(), { type: 'descend' });
-    expect([s.phase, s.floor, s.prep, s.hero.hp, s.coins]).toEqual(['choose', 1, true, 7, 4]);
+    expect([s.phase, s.floor, s.prep, s.hero.hp, coins(s)]).toEqual(['choose', 1, true, 7, 4]);
     expect([s.hand, s.discard]).toEqual([['thruster-leap'], ['arc-crossbow', 'bulwark-surge', 'rivet-lance']]);
     expect(s.enemies).toEqual([]);
     const shown = Object.values(s.tiles).filter((t) => t.revealed);
@@ -99,7 +105,7 @@ describe('prep rooms', () => {
     const t = run(s, { type: 'playCard', card: 'rivet-lance' }, { type: 'descend' });
     const reward = Object.values(t.objects).find((o) => o.kind !== 'mender')!;
     reward.kind = kind;
-    reward.stock = kind === 'shop' ? [{ item: 'honed-edge', sold: false }, { item: 'plated-vest', sold: false }] : undefined;
+    reward.stock = kind === 'shop' ? [{ drop: { gear: 'honed-edge' }, sold: false }, { drop: { gear: 'plated-vest' }, sold: false }] : undefined;
     edit(t);
     return t;
   };
@@ -156,6 +162,26 @@ describe('prep rooms', () => {
     expect(() => apply(u, play)).toThrow();
   });
 
+  it('warn before a move onto the door leaves the reward behind', () => {
+    const next = (a: GameState) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; };
+    const chest = run(arrive('chest', next), play);
+    expect(rewardLeftBehind(chest, false, doorOf(chest))).toBe('chest');
+    expect(rewardLeftBehind(chest, false, chest.hero.at)).toBeNull();
+    // Opening the shop's window counts, even without buying anything.
+    const shop = beside(arrive('shop'), 'shop');
+    const browsed = run(shop, { type: 'lookAt', at: key(where(shop, 'shop')) });
+    for (const t of [shop, browsed]) t.hero.at = { ...doorOf(t), q: doorOf(t).q - 1 };
+    expect(rewardLeftBehind(run(shop, play), false, doorOf(shop))).toBe('shop');
+    expect(rewardLeftBehind(run(browsed, play), false, doorOf(browsed))).toBeNull();
+    // So does opening the chest, even when its loot is left inside.
+    const opened = run(beside(arrive('chest'), 'chest'), { type: 'openChest' });
+    opened.hero.at = { ...doorOf(opened), q: doorOf(opened).q - 1 };
+    expect(rewardLeftBehind(run(opened, play), false, doorOf(opened))).toBeNull();
+    const shrine = run(arrive('shrine', next), play);
+    shrine.objects[key(where(shrine, 'shrine'))].used = true;
+    expect(rewardLeftBehind(shrine, false, doorOf(shrine))).toBeNull();
+  });
+
   it('never fail the run for lack of cards until the hero leaves', () => {
     const s = arrive('chest', (a) => { a.lost = [...HERO.deck]; a.hand = []; a.discard = []; a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
     expect(run(s, play, { type: 'endTurn' }).phase).toBe('choose');
@@ -171,28 +197,33 @@ describe('prep rooms', () => {
     expect(Object.values(apply(t, { type: 'openChest' }).objects).find((o) => o.kind === 'chest')!.used).toBe(true);
   });
 
-  it('have a chest that opens once and holds coins, an item or a card', () => {
+  it('have a chest that opens once into a loot container, without taking anything for the player', () => {
     const found = new Set<string>();
     for (let seed = 1; seed <= 40; seed++) {
       const s = beside(arrive('chest', (a) => { a.rng = seed * 7919; }), 'chest');
       const t = apply(s, { type: 'openChest' });
-      const { loot } = Object.values(t.objects).find((o) => o.kind === 'chest')!;
-      found.add(loot!.kind);
-      if (loot!.kind === 'coins') expect(t.coins).toBe(s.coins + loot!.amount);
-      if (loot!.kind === 'item') expect(t.items).toEqual([loot!.id]);
-      if (loot!.kind === 'card') expect(t.hand).toContain(loot!.id);
+      const chest = Object.values(t.objects).find((o) => o.kind === 'chest')!;
+      expect(t.containers[chest.container!].name).toBe('Floor 2 reward chest');
+      const inside = inGrid(t.inv, lootGrid(chest.container!));
+      expect(inside.length).toBeGreaterThan(0);
+      for (const i of inside) found.add(i.card ? 'card' : i.gear === 'coins' ? 'coins' : 'item');
+      expect(carryGrids(t.inv).flatMap((g) => inGrid(t.inv, g))).toEqual([]);
       expect(() => apply(t, { type: 'openChest' })).toThrow();
     }
     expect([...found].sort()).toEqual(['card', 'coins', 'item']);
   });
 
-  it('have a shop that sells each item once', () => {
-    const s = beside(arrive('shop', (a) => { a.coins = ITEMS['honed-edge'].price; }), 'shop');
-    const t = apply(s, { type: 'buyItem', item: 'honed-edge' });
-    expect([t.coins, t.items]).toEqual([0, ['honed-edge']]);
-    expect(() => apply(t, { type: 'buyItem', item: 'honed-edge' })).toThrow();
-    expect(() => apply(t, { type: 'buyItem', item: 'plated-vest' })).toThrow('afford');
-    expect(() => apply(s, { type: 'buyItem', item: 'field-kit' })).toThrow('not for sale');
+  it('have a shop that sells each item once, into the backpack', () => {
+    const s = beside(arrive('shop', (a) => { giveCoins(a, 10); equip(a, 'satchel', 'backpack'); }), 'shop');
+    const t = apply(s, { type: 'buyItem', index: 0 });
+    expect(coins(t)).toBe(0);
+    expect(t.inv.things.find((i) => i.gear === 'honed-edge')!.at).toMatchObject({ grid: expect.stringMatching(/^bag:/) });
+    expect(() => apply(t, { type: 'buyItem', index: 0 })).toThrow();
+    expect(() => apply(t, { type: 'buyItem', index: 1 })).toThrow('afford');
+    expect(() => apply(s, { type: 'buyItem', index: 5 })).toThrow('not for sale');
+    // Without a backpack the sword does not fit in a pocket, and nothing is paid.
+    const poor = beside(arrive('shop', (a) => giveCoins(a, 10)), 'shop');
+    expect(() => apply(poor, { type: 'buyItem', index: 0 })).toThrow('no room');
   });
 
   it('have a shrine that heals and restores a chosen lost card, once', () => {
@@ -206,23 +237,23 @@ describe('prep rooms', () => {
 
   it('have a mender whose prices rise with every purchase', () => {
     const { heal, healPrice, cardPrice, priceStep } = REWARDS.mender;
-    const s = beside(arrive('chest', (a) => { a.coins = 30; a.hero.hp = 1; a.hand = a.hand.filter((c) => c !== 'arc-crossbow'); a.lost = ['arc-crossbow']; }), 'mender');
+    const s = beside(arrive('chest', (a) => { giveCoins(a, 30); a.hero.hp = 1; a.hand = a.hand.filter((c) => c !== 'arc-crossbow'); a.lost = ['arc-crossbow']; }), 'mender');
     let t = apply(s, { type: 'buyHealing' });
-    expect([t.hero.hp, t.coins]).toEqual([1 + heal, 30 - healPrice]);
+    expect([t.hero.hp, coins(t)]).toEqual([1 + heal, 30 - healPrice]);
     t = apply(t, { type: 'buyCard', card: 'arc-crossbow' });
-    expect([t.lost, t.coins]).toEqual([[], 30 - healPrice - cardPrice - priceStep]);
+    expect([t.lost, coins(t)]).toEqual([[], 30 - healPrice - cardPrice - priceStep]);
     expect(menderPrice(t, 'heal')).toBe(healPrice + 2 * priceStep);
     t.hero.hp = t.hero.maxHp;
     expect(() => apply(t, { type: 'buyHealing' })).toThrow('full health');
-    t.hero.hp = 1; t.coins = 0;
+    t.hero.hp = 1; t.inv.things = t.inv.things.filter((i) => i.gear !== 'coins');
     expect(() => apply(t, { type: 'buyHealing' })).toThrow('afford');
   });
 });
 
 describe('items', () => {
-  it('add to attacks, moves, health and long rests', () => {
+  it('add to attacks, moves and long rests while equipped', () => {
     let s = arena((a) => {
-      a.items = ['honed-edge', 'servo-greaves', 'field-kit'];
+      equip(a, 'honed-edge', 'hand-1'); equip(a, 'servo-greaves', 'boots'); equip(a, 'field-kit', 'hand-2');
       a.hero.hp = 5; a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow'];
     });
     s = run(s, { type: 'longRest', lose: 'arc-crossbow' });
@@ -230,6 +261,20 @@ describe('items', () => {
     s = run(s, { type: 'playCard', card: 'rivet-lance' });
     expect([attackHalf(s, false).amount, attackHalf(s, true).amount, moveHalf(s, false).amount]).toEqual([4, 3, 4]);
     expect(CARDS['rivet-lance'].attack!.amount).toBe(3);
+  });
+
+  it('do nothing while carried in the backpack', () => {
+    const s = arena((a) => {
+      const bag = equip(a, 'satchel', 'backpack');
+      create(a.inv, 'servo-greaves', { grid: `bag:${bag.uid}`, x: 0, y: 0, turned: false });
+    });
+    expect(moveHalf(run(s, { type: 'playCard', card: 'rivet-lance' }), false).amount).toBe(3);
+  });
+
+  it('add health from the start of a run when worn into it', () => {
+    const kit = packForRun(newProfile());
+    create(kit, 'plated-vest', { slot: 'body' });
+    expect(newRun(1, kit).hero).toMatchObject({ hp: HERO.hp + 3, maxHp: HERO.hp + 3 });
   });
 });
 
@@ -304,14 +349,13 @@ describe('combat', () => {
     expect(apply(t, { type: 'attack', basic: false, target: 'husk@1,0' }).enemies[0].hp).toBe(50);
   });
 
-  it('hits every adjacent enemy with an area attack, and dead enemies drop a coin', () => {
+  it('hits every adjacent enemy with an area attack', () => {
     const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 }, 2), foe('husk', { q: -1, r: 0 }, 2), foe('husk', { q: 3, r: 0 }, 2)]; });
     const t = run(s, { type: 'playCard', card: 'sweeping-glaive' });
     t.enemies[0].at = { q: 1, r: 0 }; t.enemies[1].at = { q: -1, r: 0 }; t.enemies[2].at = { q: 3, r: 0 };
     rigMods(t);
     const u = apply(t, { type: 'attack', basic: false, target: t.enemies[0].id });
     expect(u.enemies).toHaveLength(1);
-    expect(u.loot['1,0']).toBe(1);
   });
 
   it('acts in initiative order, with the player first on ties', () => {
@@ -474,7 +518,7 @@ describe('negating attacks', () => {
     // Spending the other two leaves nothing to play.
     expect(apply(t, { type: 'defend', lose: ['arc-crossbow', 'bulwark-surge'] }).failReason).toBe('You ran out of cards.');
     const u = apply(t, { type: 'defend', lose: [] });
-    expect([u.phase, u.hand, u.hero.hp]).toEqual(['choose', ['arc-crossbow', 'bulwark-surge'], HERO.hp]);
+    expect([u.phase, u.hand, u.hero.hp]).toEqual(['choose', ['bulwark-surge', 'arc-crossbow'], HERO.hp]);
   });
 });
 
@@ -573,7 +617,19 @@ describe('whole runs', () => {
       if (s.floor === 1) floor2++;
     }
     console.log(tally, 'average rounds', rounds / 300, 'hp', hp / 300, 'reached floor 2', floor2, 'with hp', hp2 / floor2, 'cards', cards2 / floor2);
-    // The bot extracts in about 89% of runs. Kris plays better, so a drop here means the bot or the game broke.
+    // The bot extracts in about 86% of runs. Kris plays better, so a drop here means the bot or the game broke.
     expect(tally.Extracted).toBeGreaterThan(240);
   }, 120_000);
+});
+
+describe('ending a move early', () => {
+  it('gives up the rest of the move, but keeps the attack', () => {
+    let s = run(arena(), { type: 'playCard', card: 'rivet-lance' });
+    expect(() => apply(s, { type: 'stopMoving' })).toThrow('not partway');
+    s = apply(s, { type: 'move', basic: false, to: { q: 1, r: 0 } });
+    expect(s.moving).toEqual({ left: 2, jump: false });
+    s = apply(s, { type: 'stopMoving' });
+    expect([s.moving, s.usedMove, s.usedAttack]).toEqual([null, true, false]);
+    expect(() => apply(s, { type: 'move', basic: false, to: { q: 2, r: 0 } })).toThrow('already moved');
+  });
 });

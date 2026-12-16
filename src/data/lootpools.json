@@ -1,0 +1,66 @@
+{
+  "husk": {
+    "coinsMin": 0, "coinsMax": 3, "dropsMin": 0, "dropsMax": 1, "rarityBonus": 0,
+    "loot": [
+      { "itemKind": "weapon", "likeliness": 1 },
+      { "itemKind": "held", "likeliness": 1 },
+      { "itemKind": "helmet", "likeliness": 1 },
+      { "itemKind": "boots", "likeliness": 1 },
+      { "itemKind": "ring", "likeliness": 1 },
+      { "itemKind": "backpack", "likeliness": 1 },
+      { "itemKind": "sleeve", "likeliness": 1 }
+    ],
+    "cards": []
+  },
+  "arbalist": {
+    "coinsMin": 1, "coinsMax": 4, "dropsMin": 0, "dropsMax": 1, "rarityBonus": 0,
+    "loot": [
+      { "itemKind": "shield", "likeliness": 1 },
+      { "itemKind": "body-armour", "likeliness": 1 },
+      { "itemKind": "boots", "likeliness": 1 },
+      { "itemKind": "ring", "likeliness": 1 },
+      { "itemKind": "held", "likeliness": 1 },
+      { "itemKind": "sleeve", "likeliness": 1 },
+      { "itemKind": "card", "likeliness": 1 }
+    ],
+    "cards": ["stalwart-stance", "reckless-charge"]
+  },
+  "cache": {
+    "coinsMin": 3, "coinsMax": 6, "dropsMin": 0, "dropsMax": 1, "rarityBonus": 0,
+    "loot": [
+      { "itemKind": "ring", "likeliness": 1 },
+      { "itemKind": "held", "likeliness": 1 },
+      { "itemKind": "sleeve", "likeliness": 1 }
+    ],
+    "cards": []
+  },
+  "prep-chest": {
+    "coinsMin": 4, "coinsMax": 10, "dropsMin": 1, "dropsMax": 2, "rarityBonus": 1,
+    "loot": [
+      { "itemKind": "weapon", "likeliness": 1 },
+      { "itemKind": "body-armour", "likeliness": 1 },
+      { "itemKind": "boots", "likeliness": 1 },
+      { "itemKind": "held", "likeliness": 1 },
+      { "itemKind": "amulet", "likeliness": 1 },
+      { "itemKind": "backpack", "likeliness": 1 },
+      { "itemKind": "deckbox", "likeliness": 1 },
+      { "itemKind": "sleeve", "likeliness": 1 },
+      { "itemKind": "card", "likeliness": 1 }
+    ],
+    "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
+  },
+  "prep-shop": {
+    "coinsMin": 0, "coinsMax": 0, "dropsMin": 3, "dropsMax": 3, "rarityBonus": 0.5,
+    "loot": [
+      { "itemKind": "weapon", "likeliness": 1 },
+      { "itemKind": "body-armour", "likeliness": 1 },
+      { "itemKind": "boots", "likeliness": 1 },
+      { "itemKind": "held", "likeliness": 1 },
+      { "itemKind": "backpack", "likeliness": 1 },
+      { "itemKind": "deckbox", "likeliness": 1 },
+      { "itemKind": "sleeve", "likeliness": 1 },
+      { "itemKind": "card", "likeliness": 1 }
+    ],
+    "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
+  }
+}

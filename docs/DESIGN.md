@@ -49,6 +49,12 @@ deck, give items or money, or let the player spend money.
   room.
 - As soon as someone steps on the door, the free move is removed from all decks. Once
   all players have left, the prep room disappears from the map.
+- Stepping on the door asks "are you sure?" first, but only if the player never
+  interacted with the reward (opened the chest, or opened the shop or shrine).
+- Waiting out buffs and debuffs with the free move is fine. Outside the prep room,
+  waiting always costs cards.
+- Items that boost moves (Servo Greaves) also boost the free move.
+- Mender prices keep rising for the whole run. They do not reset each floor.
 
 ### Failing to extract
 - Everything brought into or found on the run is lost, including equipped gear.
@@ -119,6 +125,43 @@ Start with the basic functionality. Balance and specifics come after it works.
   container later.)
 - New players start with nothing but their starting deck. Later they unlock basic
   gear that they can always take into the dungeon.
+- Ctrl+click is a quick move from one inventory to the other: stash and carried
+  items, or a loot container and carried items. It fills the backpack first, then
+  the pockets.
+
+### Loot
+- Coins are an item. Up to 99 stack in one space. Other items do not stack.
+- Loot pools are a separate data file ([lootpools.json](../src/data/lootpools.json)).
+  Enemies, chests and shops name the pool they roll from. A pool has: coins min and
+  max, number of drops min and max, a rarity improvement, a loot list and a card list.
+- The loot list holds item kinds (such as weapon, ring or card), each with a
+  likeliness. A drop picks a kind by likeliness, then an item of that kind. For
+  "card", it picks from the pool's own card list.
+- Items and cards have a rarity, and rarity sets how likely each drop is.
+- A dead enemy drops a loot sack holding a roll from its pool. If the spot already
+  has a loot container or cannot be reached, the sack goes on the nearest open hex.
+- The player opens a sack by standing on it, once their move is finished, and
+  clicking "Open {name}". Chests open the same way. The window shows the container,
+  named (such as "Rust Husk loot sack" or "Floor 2 reward chest"), beside the
+  player's whole inventory: equipment, pockets and backpack. Nothing is taken
+  automatically: the player drags what they want, Ctrl+clicks, or uses "Take all".
+- What is left in a sack stays there. An empty sack disappears once the player
+  closes the window.
+- The inventory can also be opened at any time during a run, to compare and equip.
+- Gear can be swapped or taken off only before playing a card. Mid-turn, an item can
+  only go into an empty slot.
+- Armour that raises maximum health raises current health by the same amount.
+- Sleeves can be put on cards and taken off during a run, under the same rule as
+  swapping gear: only before playing a card.
+- Items will have persistent effects, "exhaustion" effects that reset on a long rest,
+  and lost effects like those on cards. (Only persistent effects exist so far.)
+- A found card put in the deckbox during a run goes straight into the hand, if the
+  deckbox has room. Discarded and lost cards can never be taken out of the deckbox.
+  (Kris has not worked out the full rules for editing the deckbox in a run.)
+- Extracting keeps everything as it was carried. The player puts it away in the
+  stash themselves.
+- Debug options are listed in [debug.json](../src/data/debug.json): "Add test items"
+  at the stash, and "Roll new items" in loot containers.
 
 ### Cards and turns
 - Start with a hand of 7 cards.
@@ -153,6 +196,7 @@ loads cards, enemies and maps from data files.
 - Icons by a unit's health bar show its buffs and debuffs: a shield with a number,
   and a shocked face for Exposed (temporary; Kris will choose another icon).
 - Hovering over an enemy shows its stats in a tooltip.
+- The hand is sorted by initiative, lowest on the left.
 
 ### Names
 Not chosen yet. All names in the game are placeholders.
@@ -162,10 +206,9 @@ Not chosen yet. All names in the game are placeholders.
 The first playable version is done: one hero, seven cards, two enemy types and two
 floors. [README.md](../README.md) explains how to run it.
 
-**Working:** everything under "Cards and turns", "Floors", "Prep rooms" and
-"Interface"; four items and four extra cards to find; modifier
-decks; short and long rests; doors, traps, obstacles and rubble; coins and
-experience; extracting and failing.
+**Working:** everything under "Cards and turns", "Floors", "Prep rooms",
+"Interface" and "Loot"; modifier decks; short and long rests; doors, traps,
+obstacles and rubble; coins and experience; extracting and failing.
 
 **Stash (first part):** the game opens on the stash screen, which is saved in the
 browser. It has a 10x12 grid, two 1x2 pockets, all the equipment slots (the
@@ -177,11 +220,16 @@ clicked or dragged. "Enter the dungeon" starts a run with the deckbox's cards as
 hand. Rules and sizes are in [src/engine/stash.ts](../src/engine/stash.ts) and
 [src/data/gear.json](../src/data/gear.json).
 
-**Not built:** runs do not change the stash yet (nothing found is kept, nothing is
-lost), and items cannot be found in the dungeon, so "Add test items" stands in for
-loot. Also outpost, equipped items doing anything, sleeve containers, shop
-floors, saving runs, elements, allies, levelling up, choosing to extract or go
-deeper, hosting. Coins and experience are lost when a new run starts.
+**Runs and the stash (connected):** a run takes what is equipped, in the pockets,
+backpack and deckbox. Extracting brings all of it back where it was. Failing loses
+it, except the starting deckbox (equipped again), class cards and sleeved cards. The
+result is saved the moment the run ends. Four items have effects while equipped:
+Honed Edge, Plated Vest, Servo Greaves and Field Kit. The rest are placeholders.
+
+**Not built:** saving during a run (closing the browser mid-run cancels the run, as
+if it never happened), exhaustion and lost item effects, outpost, sleeve
+containers, shop floors, vendors, elements, allies, levelling up, keeping
+experience, choosing to extract or go deeper, hosting.
 
 ### Choices made while building the stash
 Kris has not ruled on these, so they can change.
@@ -192,8 +240,9 @@ Kris has not ruled on these, so they can change.
   equipped.
 - The deckbox slot can never be empty: drop another deckbox on it to swap.
 - Sleeves cannot go on class cards, since those are never lost.
-- Ctrl+click on a sleeved card takes the sleeve off into free stash space. Holding
+- Shift+click on a sleeved card takes the sleeve off into free stash space. Holding
   the click picks the sleeve up instead, so it can be dragged onto another card.
+  (This was Ctrl+click, which is now the quick move.)
 - Escape drops a held item back where it was.
 - A two-handed item (the warmaul) can go in either hand slot, but only while the
   other hand is empty. The other hand then shows as taken.
@@ -222,14 +271,53 @@ Kris has not ruled on these, so they can change.
 - Exposed is a debuff: attacks that hit the unit deal 1 more.
 - Only attacks can be negated, not traps. The player sees the damage first.
 - Taking the stairs ends the turn at once, so slower enemies do not act.
-- Health, cards, coins and items carry over between floors.
+- Health, cards and everything carried go with the hero between floors. Loot left
+  in sacks on a floor is gone once the hero leaves it.
 - The free move has initiative 50. Prep room objects also work before playing a card.
 - A prep room's reward is picked at random, with equal chances. Leaving forfeits it.
 - The shrine heals 6. The mender (secondary shop) heals 3 for 3 coins or recovers a
   card for 5. Each purchase raises both prices by 2 for the rest of the run.
-- Recovered and new cards go to the hand. Items are passive and last for the run.
+- Recovered cards go to the hand.
 - The player cannot run out of cards while in a prep room, only after leaving it.
 - The player can extract as soon as they reach the exit, without killing everything.
+- "End movement early" gives up the rest of a move that is partly spent. The attack
+  can still be used. It also finishes the move, so a loot sack underfoot can then be
+  opened. It never ends the turn, not even with the free move in a prep room.
+
+### Choices made while building loot
+Kris has not ruled on these, so they can change.
+- No separate item kind file: a kind's items are every item in gear.json with that
+  kind, except the starting deckbox. A new item joins every pool that lists its kind.
+- Within the kind picked, rarity decides. Likeliness is relative: an entry with 2
+  comes up twice as often as one with 1. Every entry starts at 1.
+- During a run, a sleeve taken off goes to the backpack, then the pockets (Shift+click,
+  as at the stash). With no room, it stays on.
+- Rarities and their weights are in [rules.json](../src/data/rules.json): common 100,
+  uncommon 40, rare 15, epic 5, legendary 1. So a common entry is about 7 times as
+  likely as a rare one. The rarity improvement multiplies each step up in rarity by
+  (1 + improvement): at 1, a rare entry is 4 times likelier than normal.
+- The pools and every item's rarity are first guesses. Cards found in the dungeon
+  have rarities too, in [cards.json](../src/data/cards.json).
+- Shop prices: an item's own price if it has one, otherwise its rarity's price
+  (common 3, uncommon 5, rare 8, epic 12, legendary 20). The shop rolls 3 different
+  things from its own pool. What is bought goes in the backpack or pockets, and
+  cannot be bought without room.
+- The prep room chest uses a pool with a rarity improvement of 1.
+- The supply caches on floors ($ on the maps) are loot containers too, with their
+  own pool.
+- Sacks hold 5x5, caches 4x4 and chests 6x6, so everything rolled fits.
+- A sack can also be opened before playing a card, if the hero is already on it.
+- The prep room chest is opened from the hex beside it, like the other prep room
+  objects, and does not interrupt a move. (Kris's rule.)
+- Partway through a move, a sack's or cache's button reads "Open {name} and end
+  movement". It ends the move and opens the window in one click.
+- Only one copy of a card can be in a deckbox.
+- Taking armour off lowers health by the same amount it added, but never below 1.
+  So taking it off and on again never heals.
+- The deckbox cannot be swapped during a run, and class cards cannot be taken out.
+- An empty sack also disappears when the turn ends.
+- Item tiles have a coloured edge by rarity: green uncommon, blue rare, purple epic,
+  orange legendary. The tooltip names the rarity.
 
 ### Difficulty
 A bot plays 300 runs as part of the tests. It follows Kris's tips: focus one enemy
@@ -237,23 +325,26 @@ at a time, keep out of enemy reach, hold back after opening a door, and head for
 exit instead of clearing every room. It looks at the enemy actions revealed each
 round, but never at hidden rooms or upcoming modifier draws.
 
-It extracts in 89% of runs (25% before these tips). 9% run out of cards and 2% are
+It extracts in 86% of runs (25% before these tips). 11% run out of cards and 3% are
 killed. It reaches floor 2 with about 6 health and 4 to 5 cards left, and a run lasts
-about 14 rounds.
-Since Kris never fails either, the game can now be made harder.
+about 14 rounds. It takes loot from sacks but never equips it, so the drop from 89%
+came from chests no longer giving an item automatically.
+Kris wants it quick and easy for now, to keep testing fast.
 
 ## Open questions
 1. How often should extraction be offered once there are more than two floors?
-2. Is the difficulty right? Kris never fails, so the bot is being improved first and
-   the game made harder after.
-3. Are the prep room prices and amounts right, and what other rewards should exist?
-4. Should one half of a card become stronger based on a player choice, and how?
-5. What should the setting, hero, cards, items, enemies and floors be called?
-6. Which icon should replace the shocked face for Exposed?
+2. Are the prep room prices and amounts right, and what other rewards should exist?
+3. Should one half of a card become stronger based on a player choice, and how?
+4. What should the setting, hero, cards, items, enemies and floors be called?
+5. Which icon should replace the shocked face for Exposed?
    (Replace `src/assets/exposed.png`.)
-7. What do elements do, and how much experience does each level need?
-8. Where does a sleeved card go when it does not fit in the starting deckbox and
+6. What do elements do, and how much experience does each level need?
+7. Where does a sleeved card go when it does not fit in the starting deckbox and
    the stash is full? (See the edge case under "Cards you own".)
+   For now it is lost, and the stash screen says so.
+8. How should the deckbox be edited during a run, beyond "discarded and lost cards
+   stay in"? For now, found cards can come out only from the hand, and class cards
+   never.
 
 ## Proposed
 - Extraction point every 3 floors, at about 8 turns per floor. (Floor 1 currently
@@ -262,20 +353,17 @@ Since Kris never fails either, the game can now be made harder.
 
 ## Next steps
 
-### 1. Test the prep room
-Kris plays it and adjusts prices and rewards. Then floor 2 can get bigger again.
+### 1. Test loot
+Kris plays it and adjusts the pools, rarities and prices.
 
-### 2. Connect the stash to runs
-- Loot found in the dungeon goes into the backpack or pockets, or a card into the
-  deckbox.
-- Extracting keeps everything carried. Failing loses it, except class cards,
-  sleeved cards and the starting deckbox (see the edge case under "Cards you own").
-- Saving after every turn.
+### 2. Item effects
+Exhaustion effects that reset on a long rest, and lost effects.
 
 ### 3. Levels and outpost
 - Levels 1 to 3, with a choice of class cards at each new level.
 - The outpost: not planned yet.
 
 ### Later
-More floors with the choice to extract or go deeper, shop and reward floors,
+Saving during a run: after every turn, so closing the browser cannot undo a loss.
+Kris wants to come back to this later. More floors with the choice to extract or go deeper, shop and reward floors,
 elements, allies, outpost upgrades, hosting on Cloudflare, and possibly co-op.
