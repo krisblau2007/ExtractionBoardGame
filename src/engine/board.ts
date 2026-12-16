@@ -13,11 +13,10 @@ export interface Step { at: Hex; cost: number; prev: Step | null }
 /** Cheapest routes from `starts`. `cost` is for entering a hex; hexes failing `expand` are dead ends. */
 export function routes(starts: Hex[], cost: (h: Hex) => number, expand: (h: Hex) => boolean = () => true, max = Infinity) {
   const found = new Map<string, Step>();
-  const open: Step[] = starts.map((at) => ({ at, cost: 0, prev: null }));
-  while (open.length) {
-    let best = 0;
-    for (let i = 1; i < open.length; i++) if (open[i].cost < open[best].cost) best = i;
-    const [cur] = open.splice(best, 1);
+  const open = new Queue();
+  for (const at of starts) open.push({ at, cost: 0, prev: null });
+  while (open.size) {
+    const cur = open.pop();
     if (found.has(key(cur.at))) continue;
     found.set(key(cur.at), cur);
     if (cur.prev && !expand(cur.at)) continue;
@@ -27,6 +26,39 @@ export function routes(starts: Hex[], cost: (h: Hex) => number, expand: (h: Hex)
     }
   }
   return found;
+}
+
+/** Cheapest step first; among equal costs, the one added first. Keeps routes the same on every run. */
+class Queue {
+  private heap: { step: Step; n: number }[] = [];
+  private added = 0;
+  get size() { return this.heap.length; }
+  private less(i: number, j: number) {
+    const a = this.heap[i], b = this.heap[j];
+    return a.step.cost < b.step.cost || (a.step.cost === b.step.cost && a.n < b.n);
+  }
+  private swap(i: number, j: number) { [this.heap[i], this.heap[j]] = [this.heap[j], this.heap[i]]; }
+  push(step: Step) {
+    this.heap.push({ step, n: this.added++ });
+    for (let i = this.heap.length - 1; i > 0 && this.less(i, (i - 1) >> 1); i = (i - 1) >> 1) this.swap(i, (i - 1) >> 1);
+  }
+  pop(): Step {
+    const top = this.heap[0].step;
+    const last = this.heap.pop()!;
+    if (this.heap.length) {
+      this.heap[0] = last;
+      for (let i = 0; ;) {
+        const l = 2 * i + 1, r = l + 1;
+        let m = i;
+        if (l < this.heap.length && this.less(l, m)) m = l;
+        if (r < this.heap.length && this.less(r, m)) m = r;
+        if (m === i) break;
+        this.swap(i, m);
+        i = m;
+      }
+    }
+    return top;
+  }
 }
 
 export function pathOf(step: Step): Hex[] {

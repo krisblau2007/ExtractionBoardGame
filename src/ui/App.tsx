@@ -7,6 +7,7 @@ import { key, same, type Hex } from '../engine/hex';
 import type { Action, GameState, PrepObject, Turn, Unit } from '../engine/types';
 import { CardFace } from './CardFace';
 import { ConfirmCard, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
+import { StashScreen } from './Stash';
 
 /** Which half of the played card the player is aiming. */
 type Mode = { half: 'attack' | 'move'; basic: boolean } | null;
@@ -15,8 +16,15 @@ const randomSeed = () => Date.now() % 2 ** 31;
 /** Adding ?seed=123 to the address replays a particular run. */
 const startSeed = () => Number(new URLSearchParams(location.search).get('seed')) || randomSeed();
 
+/** The stash between runs, and the dungeon during one. The stash cannot be reached during a run. */
 export function App() {
-  const [state, setState] = useState<GameState>(() => newRun(startSeed()));
+  const [run, setRun] = useState<{ deck: string[]; seed: number } | null>(null);
+  if (!run) return <StashScreen onEnter={(deck) => setRun({ deck, seed: startSeed() })} />;
+  return <Run deck={run.deck} seed={run.seed} onLeave={() => setRun(null)} />;
+}
+
+function Run({ deck, seed, onLeave }: { deck: string[]; seed: number; onLeave: () => void }) {
+  const [state, setState] = useState<GameState>(() => newRun(seed, deck));
   const [mode, setMode] = useState<Mode>(null);
   const [busy, setBusy] = useState(false);
   /** Cards selected to negate an attack. */
@@ -43,7 +51,7 @@ export function App() {
       b.show(state);
       setBoard(b);
     });
-    return () => { gone = true; current?.destroy(); };
+    return () => { gone = true; current?.destroy(); setBoard(null); };
   }, []);
 
   async function act(action: Action) {
@@ -81,13 +89,6 @@ export function App() {
     const object = state.objects[k];
     if (object.kind === 'chest' && !object.used) await act({ type: 'openChest' });
     setUsing(k);
-  }
-
-  function restart() {
-    const s = newRun(randomSeed());
-    setState(s);
-    setMode(null);
-    board?.show(s);
   }
 
   const aiming = state.phase === 'act' ? mode : null;
@@ -283,7 +284,8 @@ export function App() {
               <dt>Floor reached</dt><dd>{state.floor + 1}</dd>
               <dt>Rounds</dt><dd>{state.round}</dd>
             </dl>
-            <button className="exit" autoFocus onClick={restart}>Start a new run</button>
+            <p className="dim">Runs do not change the stash yet: what you find is not kept.</p>
+            <button className="exit" autoFocus onClick={onLeave}>Return to the stash</button>
           </div>
         </div>
       )}

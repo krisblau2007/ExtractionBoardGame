@@ -4,19 +4,21 @@ import { distance, fromOffset, key, neighbors, parseKey, same, type Hex } from '
 import { pick, shuffle } from './rng';
 import type { Action, AttackHalf, ChestLoot, EffectKind, EnemyAction, EnemyType, GameState, Item, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
 
-export function newRun(seed: number): GameState {
+/** `deck` is the cards in the hero's deckbox, which become the starting hand. */
+export function newRun(seed: number, deck: string[] = HERO.deck): GameState {
   const s: GameState = {
     seed, rng: seed | 0, round: 1, floor: 0, prep: false, phase: 'choose',
     tiles: {}, hidden: [], enemies: [],
     hero: { id: 'hero', type: 'hero', at: { q: 0, r: 0 }, hp: HERO.hp, maxHp: HERO.hp, effects: [] },
     loot: {}, coins: 0, xp: 0, objects: {}, items: [], menderSales: 0,
-    hand: [...HERO.deck], discard: [], lost: [], active: null, played: null,
+    hand: [], discard: [], lost: [], active: null, played: null,
     usedAttack: false, usedMove: false, activeLost: false, moving: null,
     heroMods: { draw: [], discard: [], reshuffle: false },
     enemyMods: { draw: [], discard: [], reshuffle: false },
     enemyDecks: {}, enemyActions: {},
     acting: null, queue: [], then: null, incoming: null, log: [], events: [],
   };
+  addToHand(s, ...deck);
   s.heroMods.draw = shuffle(s, MODIFIERS);
   s.enemyMods.draw = shuffle(s, MODIFIERS);
   enterFloor(s, 0);

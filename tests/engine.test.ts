@@ -573,6 +573,7 @@ describe('whole runs', () => {
       if (s.floor === 1) floor2++;
     }
     console.log(tally, 'average rounds', rounds / 300, 'hp', hp / 300, 'reached floor 2', floor2, 'with hp', hp2 / floor2, 'cards', cards2 / floor2);
-    expect(tally.Extracted).toBeGreaterThan(30);
-  });
+    // The bot extracts in about 89% of runs. Kris plays better, so a drop here means the bot or the game broke.
+    expect(tally.Extracted).toBeGreaterThan(240);
+  }, 120_000);
 });

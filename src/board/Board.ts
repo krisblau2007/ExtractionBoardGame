@@ -82,12 +82,15 @@ export class Board {
 
   /** Where a hex is on screen, in page coordinates. */
   screenOf(h: Hex) {
+    if (!this.alive) return { x: 0, y: 0 };
     const box = this.app.canvas.getBoundingClientRect();
     const p = toPixel(h);
     return { x: box.left + this.world.x + p.x * this.world.scale.x, y: box.top + this.world.y + p.y * this.world.scale.y };
   }
 
   highlight(hexes: Map<string, Highlight>) {
+    // After a live code reload, React can still hold the old, destroyed board for a moment.
+    if (!this.alive) return;
     this.marks.clear();
     for (const [k, kind] of hexes) {
       const p = toPixel(parseKey(k));
@@ -98,6 +101,7 @@ export class Board {
 
   /** Draws a state immediately. */
   show(s: GameState) {
+    if (!this.alive) return;
     this.state = s;
     this.drawGround(s);
     const now = [s.hero, ...s.enemies].filter((u) => u.hp > 0);

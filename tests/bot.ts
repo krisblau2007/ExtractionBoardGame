@@ -1,10 +1,18 @@
-import { heroReach, heroTargets, inReach, routes, tileAt } from '../src/engine/board';
-import { CARDS, FREE_MOVE, ITEMS } from '../src/engine/data';
+import { enemyPath, heroReach, inReach, routes, tileAt, type Step } from '../src/engine/board';
+import { CARDS, ENEMIES, FREE_MOVE, ITEMS } from '../src/engine/data';
 import { apply, attackHalf, canDescend, canExtract, canRest, canUse, menderPrice, moveHalf } from '../src/engine/game';
-import { distance, key, parseKey, type Hex } from '../src/engine/hex';
-import type { Action, GameState } from '../src/engine/types';
+import { distance, key, parseKey, same, type Hex } from '../src/engine/hex';
+import type { Action, GameState, Unit } from '../src/engine/types';
 
-/** A simple, imperfect player: fights what it sees, then heads for the next door or the exit. */
+/**
+ * A planning player. It follows four rules of thumb:
+ * 1. Focus on one enemy at a time, to remove attackers quickly.
+ * 2. Mind enemy speed and range when choosing where to stand.
+ * 3. After opening a door, hold back and let enemies come one by one.
+ * 4. Head for the exit rather than clearing every enemy.
+ * It never looks at hidden rooms or upcoming modifier draws. Before choosing a card it
+ * averages over the enemy actions still in their decks; after, it knows what they drew.
+ */
 export function botAction(s: GameState): Action {
   const errand = prepErrand(s);
   if (errand) {
@@ -15,62 +23,311 @@ export function botAction(s: GameState): Action {
     if (to && distance(to, parseKey(errand.at)) < distance(s.hero.at, parseKey(errand.at))) return { type: 'move', basic: false, to };
     return { type: 'endTurn' };
   }
-  if (s.phase === 'choose') {
-    const want = s.enemies.length > 0;
-    if (s.prep && canRest(s) && s.hand.length <= 4) return { type: 'longRest', lose: s.discard[0] };
-    if (s.prep && !s.hand.length) return { type: 'playCard', card: FREE_MOVE };
-    if (!s.hand.length || (canRest(s) && s.hand.length <= 1 && !want)) {
-      const order = ['cinder-volley', 'stalwart-stance', 'siphon-blade', 'reckless-charge', 'arc-crossbow', 'overcharged-maul', 'sweeping-glaive', 'thruster-leap', 'emergency-seal', 'bulwark-surge', 'rivet-lance'];
-      if (s.hero.hp <= s.hero.maxHp - 2 && s.enemies.length === 0) return { type: 'longRest', lose: order.find((c) => s.discard.includes(c))! };
-      return { type: 'shortRest' };
-    }
-    const score = (id: string) => {
-      const c = CARDS[id];
-      if (c.move.heal) return s.hero.hp <= 4 ? 10 : -1;
-      if (!want) return c.move.amount - c.attack!.amount - (c.attack!.shield ?? 0);
-      const reach = [s.hero.at, ...[...heroReach(s, c.move.amount, !!c.move.jump).keys()].map(parseKey)];
-      const hits = reach.some((h) => s.enemies.some((e) => inReach(s, h, e.at, c.attack!.range)));
-      return hits ? c.attack!.amount + (c.attack!.shield ?? 0) : c.move.amount - 4;
-    };
-    return { type: 'playCard', card: [...s.hand].sort((a, b) => score(b) - score(a))[0] };
-  }
-  if (s.phase === 'defend') {
-    const { damage } = s.incoming!;
-    if (damage < s.hero.hp) return { type: 'defend', lose: [] };
-    return { type: 'defend', lose: s.discard.length >= 2 ? s.discard.slice(0, 2) : s.hand.slice(0, 1) };
-  }
+  if (s.phase === 'defend') return defend(s);
+  const ctx = context(s);
+  if (s.phase === 'choose') return choose(s, ctx);
   if (canDescend(s)) return { type: 'descend' };
   if (canExtract(s)) return { type: 'extract' };
+  return bestPlan(s, ctx).steps[0] ?? { type: 'endTurn' };
+}
 
-  // Cards are the scarcer resource, so halves that lose the card are saved for emergencies.
-  const armed = !!CARDS[s.active!].attack;
-  const weak = !armed || !!attackHalf(s, false).lost;
-  const half = attackHalf(s, weak);
-  const targets = heroTargets(s, half.range);
-  if (armed && !s.usedAttack && targets.length) {
-    return { type: 'attack', basic: weak, target: targets.sort((a, b) => a.hp - b.hp)[0].id };
+// ---- Weights ----------------------------------------------------------------
+
+const W = {
+  kill: 10,
+  /** Per share of an enemy's remaining health dealt, so damage goes to one enemy at a time. */
+  hurt: 5,
+  /** Using a half that loses the card. */
+  lost: 9,
+  /** Per hex closer to the goal. */
+  goal: 2,
+  coin: 0.3,
+  /** Damage that could come next round, as a share of damage taken now. */
+  threat: 0.25,
+  /** Reaching the stairs or extraction. */
+  exit: 25,
+  /** Per point of attack on a card played, so strong cards are kept for fights. */
+  keep: 0.25,
+};
+
+/** How much a health total is worth. Each point matters more as health runs low. */
+const worth = (hp: number) => (hp <= 0 ? -300 + hp : hp + 6 * Math.log(hp));
+
+// ---- Shared per decision ----------------------------------------------------
+
+interface Ctx {
+  /** Walking cost from each hex to the goal. */
+  goal: Map<string, Step> | null;
+  /** Walking cost from a hex, cached by hex, for judging how fast enemies can close in. */
+  fields: Map<string, Map<string, Step>>;
+  /** Enemy responses already worked out, by where everyone stands and what the enemies drew. */
+  seen: Map<string, { hits: number[]; later: number }>;
+}
+
+const walk = (s: GameState) => (h: Hex) => {
+  const t = tileAt(s, h);
+  if (!t || t.kind === 'obstacle' || t.kind === 'object' || (t.kind === 'door' && !t.open)) return Infinity;
+  return t.kind === 'difficult' ? 2 : t.kind === 'trap' ? 4 : 1;
+};
+
+function context(s: GameState): Ctx {
+  const tiles = Object.entries(s.tiles).filter(([, t]) => t.revealed);
+  const exit = tiles.find(([, t]) => t.kind === 'extraction' || t.kind === 'stairs');
+  let goal: Hex | null = exit ? parseKey(exit[0]) : null;
+  if (!goal) {
+    // The nearest closed door, by walking distance.
+    const doors = new Set(tiles.filter(([, t]) => t.kind === 'door' && !t.open).map(([k]) => k));
+    const base = walk(s);
+    const from = routes([s.hero.at], (h) => (doors.has(key(h)) ? 1 : base(h)), (h) => !doors.has(key(h)));
+    const near = [...doors].filter((d) => from.has(d)).sort((a, b) => from.get(a)!.cost - from.get(b)!.cost)[0];
+    goal = near ? parseKey(near) : null;
   }
-  const left = s.moving?.left ?? (s.usedMove ? 0 : 1);
-  if (left > 0) {
-    const mv = s.moving ?? { left: moveHalf(s, false).amount, jump: !!moveHalf(s, false).jump };
-    const m = moveHalf(s, false);
-    const needHeal = !!m.heal && s.hero.hp <= 4;
-    const basic = !s.moving && !!m.lost && !needHeal;
-    const reach = basic ? heroReach(s, 2, false) : heroReach(s, mv.left, mv.jump);
-    const options = [...reach].filter(([, r]) => !r.trap).map(([k, r]) => ({ at: parseKey(k), cost: r.cost }));
-    if (s.enemies.length && !s.usedAttack) {
-      const spots = options.filter((o) => s.enemies.some((e) => inReach(s, o.at, e.at, half.range)));
-      if (spots.length) return { type: 'move', basic, to: spots.sort((a, b) => a.cost - b.cost)[0].at };
+  const base = walk(s);
+  return {
+    goal: goal && routes([goal], (h) => (same(h, goal!) ? 1 : base(h))),
+    fields: fieldsFor(s),
+    seen: new Map(),
+  };
+}
+
+/** Walking costs only change when doors open or traps go off, so they are kept between decisions. */
+let fieldCache = { id: '', fields: new Map<string, Map<string, Step>>() };
+function fieldsFor(s: GameState) {
+  const tiles = Object.values(s.tiles);
+  const id = `${s.seed}|${s.floor}|${tiles.filter((t) => t.revealed).length}|${tiles.filter((t) => t.open).length}|${tiles.filter((t) => t.kind === 'trap').length}`;
+  if (fieldCache.id !== id) fieldCache = { id, fields: new Map() };
+  return fieldCache.fields;
+}
+
+const goalCost = (ctx: Ctx, h: Hex) => ctx.goal?.get(key(h))?.cost ?? 60;
+
+// ---- Enemies ----------------------------------------------------------------
+
+function drawn(s: GameState, e: Unit) {
+  const type = ENEMIES[e.type];
+  const a = type.actions[s.enemyActions[e.type]];
+  return { init: a.initiative, move: Math.max(0, type.move + a.move), attack: a.attack === null ? null : type.attack + a.attack, range: type.range };
+}
+
+/** Moves the enemies in `v` as the engine would, and returns each attack's damage before shields. */
+function respond(v: GameState, foes: Unit[]): number[] {
+  const hits: number[] = [];
+  for (const e of [...foes].sort((a, b) => drawn(v, a).init - drawn(v, b).init)) {
+    const { move, attack, range } = drawn(v, e);
+    // Too far to attack this turn. It would close in a little, but that is left out.
+    if (distance(e.at, v.hero.at) > move + range) continue;
+    const path = enemyPath(v, e, move);
+    if (path.length) e.at = path[path.length - 1];
+    if (attack === null || !inReach(v, e.at, v.hero.at, range)) continue;
+    hits.push(attack - (range > 1 && distance(e.at, v.hero.at) === 1 ? 1 : 0));
+  }
+  return hits;
+}
+
+const taken = (hits: number[], shield: number, exposed: number) => hits.reduce((sum, h) => sum + Math.max(0, h + exposed - shield), 0);
+
+/** Damage that enemies could deal next round if the hero stays at `at`. */
+function threat(v: GameState, ctx: Ctx, at: Hex): number {
+  let field = ctx.fields.get(key(at));
+  if (!field) {
+    const base = walk(v);
+    field = routes([at], (h) => (base(h) === 4 ? Infinity : base(h)), undefined, 8);
+    ctx.fields.set(key(at), field);
+  }
+  let total = 0;
+  for (const e of v.enemies) {
+    const type = ENEMIES[e.type];
+    const fastest = type.move + Math.max(...type.actions.map((a) => a.move));
+    const steps = field.get(key(e.at))?.cost;
+    const close = type.range === 1
+      ? steps !== undefined && steps - 1 <= fastest
+      : distance(e.at, at) <= fastest + type.range && (steps !== undefined || inReach(v, e.at, at, type.range));
+    if (close) total += type.attack;
+  }
+  return total;
+}
+
+const effect = (u: Unit, kind: string, minTurns: number) =>
+  u.effects.filter((e) => e.kind === kind && e.turns >= minTurns).reduce((sum, e) => sum + e.amount, 0);
+
+// ---- Planning a turn --------------------------------------------------------
+
+type Step2 = Extract<Action, { type: 'attack' | 'move' }>;
+interface Plan { steps: Step2[]; score: number }
+interface Bonus { shield: number; exposed: number; heal: number; lost: number }
+interface Strike extends Bonus { step: Step2 | null; dealt: Map<string, number> }
+interface Walk extends Bonus { step: Step2 | null; to: Hex; trap: number; coins: number }
+
+const none = (): Bonus => ({ shield: 0, exposed: 0, heal: 0, lost: 0 });
+
+function strikes(v: GameState, from: Hex, foes: Unit[]): Strike[] {
+  const out: Strike[] = [{ step: null, dealt: new Map(), ...none() }];
+  if (v.usedAttack || !CARDS[v.active!].attack) return out;
+  const at = { ...v, hero: { ...v.hero, at: from }, enemies: foes };
+  for (const basic of [false, true]) {
+    const half = attackHalf(v, basic);
+    const bonus: Bonus = { shield: half.shield ?? 0, exposed: half.exposed ?? 0, heal: half.heal ?? 0, lost: half.lost ? 1 : 0 };
+    const targets = foes.filter((e) => inReach(at, from, e.at, half.range));
+    const hit = (e: Unit) => Math.max(0, half.amount - (half.range > 1 && distance(from, e.at) === 1 ? 1 : 0));
+    if (!targets.length) {
+      if (half.shield || half.heal) out.push({ step: { type: 'attack', basic, target: null }, dealt: new Map(), ...bonus });
+    } else if (half.all) {
+      out.push({ step: { type: 'attack', basic, target: targets[0].id }, dealt: new Map(targets.map((e) => [e.id, hit(e)])), ...bonus });
+    } else {
+      for (const e of targets) out.push({ step: { type: 'attack', basic, target: e.id }, dealt: new Map([[e.id, hit(e)]]), ...bonus });
     }
-    const goal = nextGoal(s);
-    const walk = (h: Hex) => { const t = tileAt(s, h); return !t || t.kind === 'obstacle' || t.kind === 'object' || t.kind === 'trap' ? Infinity : 1; };
-    const from = goal && routes([goal], walk);
-    const left2 = (h: Hex) => from?.get(key(h))?.cost ?? 99;
-    const best = options.sort((a, b) => left2(a.at) - left2(b.at))[0];
-    if (best && left2(best.at) < left2(s.hero.at)) return { type: 'move', basic, to: best.at };
-    if (needHeal && !s.moving) return { type: 'move', basic: false, to: s.hero.at };
   }
-  return { type: 'endTurn' };
+  return out;
+}
+
+function walks(v: GameState, foes: Unit[]): Walk[] {
+  const out: Walk[] = [{ step: null, to: v.hero.at, trap: 0, coins: 0, ...none() }];
+  const at = { ...v, enemies: foes };
+  const options: { basic: boolean; left: number; jump: boolean; bonus: Bonus }[] = [];
+  if (v.moving) options.push({ basic: false, left: v.moving.left, jump: v.moving.jump, bonus: none() });
+  else if (!v.usedMove) {
+    for (const basic of [false, true]) {
+      const half = moveHalf(v, basic);
+      const bonus: Bonus = { shield: half.shield ?? 0, exposed: half.exposed ?? 0, heal: half.heal ?? 0, lost: half.lost ? 1 : 0 };
+      options.push({ basic, left: half.amount, jump: !!half.jump, bonus });
+      if (half.heal || half.shield) out.push({ step: { type: 'move', basic, to: v.hero.at }, to: v.hero.at, trap: 0, coins: 0, ...bonus });
+    }
+  }
+  for (const o of options) {
+    for (const [k, r] of heroReach(at, o.left, o.jump)) {
+      const coins = (o.jump ? [r.path[r.path.length - 1]] : r.path).reduce((sum, h) => sum + (v.loot[key(h)] ?? 0), 0);
+      out.push({ step: { type: 'move', basic: o.basic, to: parseKey(k) }, to: parseKey(k), trap: r.trap ? 3 : 0, coins, ...o.bonus });
+    }
+  }
+  return out;
+}
+
+/** The best way to use the active card's remaining halves. `v` is in the 'act' phase. */
+function bestPlan(v: GameState, ctx: Ctx): Plan {
+  const card = CARDS[v.active!];
+  const shieldNow = effect(v.hero, 'shield', 2);
+  const exposedNow = effect(v.hero, 'exposed', 2);
+  const start = goalCost(ctx, v.hero.at);
+  let best: Plan = { steps: [], score: -Infinity };
+  const reach = new Map<string, Walk[]>();
+  const walksFor = (foes: Unit[]) => {
+    const id = foes.map((e) => e.id).join();
+    if (!reach.has(id)) reach.set(id, walks(v, foes));
+    return reach.get(id)!;
+  };
+
+  const judge = (strike: Strike, step: Walk, first: Step2 | null, second: Step2 | null) => {
+    const survivors = v.enemies.filter((e) => (strike.dealt.get(e.id) ?? 0) < e.hp).map((e) => ({ ...e, hp: e.hp - (strike.dealt.get(e.id) ?? 0) }));
+    let score = 0;
+    for (const e of v.enemies) {
+      const d = Math.min(e.hp, strike.dealt.get(e.id) ?? 0);
+      score += d >= e.hp ? W.kill + W.hurt : W.hurt * (d / e.hp);
+    }
+    let hp = Math.min(v.hero.maxHp, v.hero.hp - step.trap + strike.heal + step.heal);
+    const kind = tileAt(v, step.to)?.kind;
+    const leaves = kind === 'stairs' || kind === 'extraction';
+    const w = { ...v, hero: { ...v.hero, at: step.to }, enemies: survivors };
+    if (leaves) score += W.exit;
+    else {
+      const shield = shieldNow + strike.shield + step.shield;
+      const exposed = exposedNow + strike.exposed + step.exposed;
+      const acting = survivors.filter((e) => drawn(w, e).init >= card.initiative);
+      const id = `${key(step.to)}|${survivors.map((e) => `${e.id}@${key(e.at)}${acting.includes(e) ? `#${v.enemyActions[e.type]}` : ''}`).join()}`;
+      let outcome = ctx.seen.get(id);
+      if (!outcome) {
+        outcome = { hits: respond(w, acting), later: 0 };
+        outcome.later = threat(w, ctx, step.to);
+        ctx.seen.set(id, outcome);
+      }
+      hp -= taken(outcome.hits, shield, exposed);
+      score -= W.threat * (worth(hp) - worth(hp - outcome.later));
+    }
+    score += worth(hp) - worth(v.hero.hp);
+    score += W.goal * (start - goalCost(ctx, step.to));
+    score += W.coin * step.coins;
+    score -= W.lost * (strike.lost + step.lost);
+    if (score > best.score) best = { steps: [first, second].filter((x): x is Step2 => !!x), score };
+  };
+
+  // Attack, then move.
+  for (const strike of strikes(v, v.hero.at, v.enemies)) {
+    const survivors = v.enemies.filter((e) => (strike.dealt.get(e.id) ?? 0) < e.hp);
+    for (const step of walksFor(survivors)) judge(strike, step, strike.step, step.step);
+  }
+  // Move, then attack.
+  for (const step of walksFor(v.enemies)) {
+    if (!step.step) continue;
+    for (const strike of strikes(v, step.to, v.enemies)) if (strike.step) judge(strike, step, step.step, strike.step);
+  }
+  return best;
+}
+
+// ---- Choosing a card --------------------------------------------------------
+
+/** Possible enemy draws: each type's distinct actions still in its deck. */
+function scenarios(s: GameState): Record<string, number>[] {
+  const types = [...new Set(s.enemies.map((e) => e.type))];
+  const options = types.map((t) => {
+    const left = s.enemyDecks[t]?.length ? s.enemyDecks[t] : ENEMIES[t].actions.map((_, i) => i);
+    const seen = new Set<string>();
+    return left.filter((i) => {
+      const a = ENEMIES[t].actions[i];
+      const id = `${a.initiative}/${a.move}/${a.attack}`;
+      return !seen.has(id) && seen.add(id);
+    });
+  });
+  const count = Math.max(1, ...options.map((o) => o.length));
+  return Array.from({ length: count }, (_, j) => Object.fromEntries(types.map((t, i) => [t, options[i][j % options[i].length]])));
+}
+
+function cardScore(s: GameState, ctx: Ctx, id: string, draws: Record<string, number>[]): number {
+  const card = CARDS[id];
+  let total = 0;
+  for (const enemyActions of draws) {
+    const v: GameState = {
+      ...s, phase: 'act', active: id, enemyActions, usedAttack: false, usedMove: false, moving: null,
+      enemies: s.enemies.map((e) => ({ ...e })),
+    };
+    // Faster enemies act before the hero.
+    const hits = respond(v, v.enemies.filter((e) => drawn(v, e).init < card.initiative));
+    const before = taken(hits, effect(s.hero, 'shield', 1), effect(s.hero, 'exposed', 1));
+    v.hero = { ...s.hero, hp: s.hero.hp - before };
+    total += worth(v.hero.hp) - worth(s.hero.hp) + (v.hero.hp > 0 ? bestPlan(v, ctx).score : 0);
+  }
+  const strength = (card.attack?.amount ?? 0) + (card.attack?.shield ?? 0);
+  return total / draws.length - W.keep * strength;
+}
+
+/** Cards worth least, lost first when resting. */
+const LOSE_FIRST = ['cinder-volley', 'stalwart-stance', 'siphon-blade', 'reckless-charge', 'arc-crossbow', 'overcharged-maul', 'sweeping-glaive', 'thruster-leap', 'emergency-seal', 'bulwark-surge', 'rivet-lance'];
+
+function choose(s: GameState, ctx: Ctx): Action {
+  if (s.prep) {
+    if (canRest(s) && s.hand.length <= 4) return { type: 'longRest', lose: worstDiscard(s) };
+    return { type: 'playCard', card: FREE_MOVE };
+  }
+  if (!s.hand.length) {
+    // A long rest gives the enemies a free round, so only take one when they cannot reach.
+    const safe = threat(s, ctx, s.hero.at) === 0;
+    return safe && s.hero.hp < s.hero.maxHp ? { type: 'longRest', lose: worstDiscard(s) } : { type: 'shortRest' };
+  }
+  const draws = scenarios(s);
+  const scored = s.hand.map((id) => ({ id, score: cardScore(s, ctx, id, draws) }));
+  return { type: 'playCard', card: scored.reduce((a, b) => (b.score > a.score ? b : a)).id };
+}
+
+const worstDiscard = (s: GameState) => [...LOSE_FIRST, ...s.discard].find((c) => s.discard.includes(c))!;
+
+function defend(s: GameState): Action {
+  const { damage } = s.incoming!;
+  const left = s.hero.hp - damage;
+  if (left > 2 || (left > 0 && damage < 3)) return { type: 'defend', lose: [] };
+  // One card from the hand costs less than two discards, unless it is the last one.
+  if (s.discard.length >= 2 && s.hand.length <= 1) {
+    const two = [...LOSE_FIRST, ...s.discard].filter((c) => s.discard.includes(c)).slice(0, 2);
+    return { type: 'defend', lose: two };
+  }
+  return { type: 'defend', lose: [[...LOSE_FIRST, ...s.hand].find((c) => s.hand.includes(c))!] };
 }
 
 /** Something in the prep room worth walking to, and what to do there. */
@@ -83,15 +340,9 @@ function prepErrand(s: GameState): { at: string; action: Action } | null {
     const buy = o.stock?.find((i) => !i.sold && ITEMS[i.item].price <= s.coins);
     if (buy) return { at, action: { type: 'buyItem', item: buy.item } };
     if (o.kind === 'mender' && s.lost.length && menderPrice(s, 'card') <= s.coins) return { at, action: { type: 'buyCard', card: s.lost[0] } };
+    if (o.kind === 'mender' && s.hero.hp <= s.hero.maxHp - 3 && menderPrice(s, 'heal') <= s.coins) return { at, action: { type: 'buyHealing' } };
   }
   return null;
-}
-
-function nextGoal(s: GameState): Hex | null {
-  if (s.enemies.length) return [...s.enemies].sort((a, b) => distance(a.at, s.hero.at) - distance(b.at, s.hero.at))[0].at;
-  const all = Object.entries(s.tiles).filter(([, t]) => t.revealed);
-  const goal = all.find(([, t]) => t.kind === 'extraction' || t.kind === 'stairs') ?? all.find(([, t]) => t.kind === 'door' && !t.open);
-  return goal ? parseKey(goal[0]) : null;
 }
 
 export function playRun(start: GameState, check: (s: GameState) => void = () => {}): { s: GameState; actions: Action[] } {

@@ -1,7 +1,7 @@
 # Game design
 
 - **Decided**: came from Kris.
-- **Current state**: what is built, as of 10 December 2026.
+- **Current state**: what is built, as of 14 December 2026.
 - **Open questions**: waiting on Kris.
 - **Proposed**: suggestions that still need Kris's approval.
 - **Next steps**: what to build, in order.
@@ -52,8 +52,73 @@ deck, give items or money, or let the player spend money.
 
 ### Failing to extract
 - Everything brought into or found on the run is lost, including equipped gear.
+  The exceptions are the starting deckbox, class cards and sleeved cards (see
+  below). An upgraded deckbox is lost.
 - The player keeps 50% of the experience earned.
 - Gear must be easy to acquire again for each run.
+
+### Saving
+- Progress saves after every turn, so closing the browser cannot undo a loss.
+- The stash and outpost cannot be reached during a run.
+
+### Cards you own
+Cards lean into the feel of a real trading card game.
+- Each character has a set of permanent starting cards that can never be lost.
+- Other cards are looted or bought in the dungeon. They are lost forever on a failed
+  run, but can be kept in the stash.
+- **Deckbox:** an equippable item, and one of the most valuable in the game. Its
+  capacity is very limiting. The cards in it are the player's hand for that run.
+- Every player always has the "{Class} Deckbox", which holds 8 cards. Upgraded
+  deckboxes hold more.
+- At most 7 class cards (the character's own cards) can be brought. The deckbox is
+  filled with the class cards already selected. The player can take fewer of them to
+  make room for better cards they have found.
+- Cards are put into or taken out of the deckbox only in the stash. The exception: a
+  card found in the dungeon can go straight into the deckbox.
+- On a failed run, an upgraded deckbox is lost. The player gets the starting deckbox
+  equipped automatically on returning to the stash. Only class cards and sleeved
+  cards remain in it.
+- **Edge case, to fix later (not a priority):** a player brings 7 class cards and 2
+  sleeved cards in a 9-card deckbox, then fails. The starting deckbox holds only 8,
+  so the extra card goes to the stash and the player is told it was saved there. If
+  the stash is completely full, there is nowhere to put it. That still needs a rule.
+- A card found in the dungeon that is not put in the deckbox goes in the backpack and
+  takes up grid space.
+- **Sleeves** are lootable. A sleeved card is not destroyed when the player fails to
+  extract. Sleeves are kept in the stash and put on cards there, whenever the player
+  likes. Each sleeve takes up stash space and they do not stack. Containers will let
+  several sleeves fit in less space.
+
+### Levels and class cards
+Start with 3 levels.
+- A new character is level 1 with a set of starting class cards.
+- Each new level offers a choice of 2 cards, a little stronger than level 1 cards.
+  The player picks one.
+- The number of class cards in the deckbox stays the same, so adding the new card
+  means removing one of the others.
+- At level 3 the choice is the level 2 card not picked, plus the two new level 3
+  cards. Later levels work the same way: every card not yet picked, plus that
+  level's new cards.
+- Running out of cards is meant to be punishing. Players last longer as they improve
+  their character: unlocking a larger hand limit and getting better cards.
+
+### Stash and inventory
+Start with the basic functionality. Balance and specifics come after it works.
+- Items in the stash are always safe.
+- A grid inventory, as in Escape From Tarkov or Dark and Darker. Items take up
+  different sizes, for example a shortsword 1x3 and a warmaul 2x5.
+- Click and hold an item to pick it up, press R while holding it to rotate it, and
+  drop it to move it. This is also how the stash is reorganised.
+- An equipment slot for a backpack. Backpacks come in different sizes and hold more
+  or fewer items.
+- Equipment slots: 2 hands (weapons, shields and other held items), boots, body
+  armour, helmet, 2 rings and an amulet, as well as the backpack and deckbox. More
+  item types will come.
+- Pockets: a very small item storage that is always available, like Escape From
+  Tarkov's pockets. What is in them is lost on a failed run. (Kris may add a safe
+  container later.)
+- New players start with nothing but their starting deck. Later they unlock basic
+  gear that they can always take into the dungeon.
 
 ### Cards and turns
 - Start with a hand of 7 cards.
@@ -102,9 +167,48 @@ floors. [README.md](../README.md) explains how to run it.
 decks; short and long rests; doors, traps, obstacles and rubble; coins and
 experience; extracting and failing.
 
-**Not built:** outpost, stash, gear brought from outside, shop floors, saving runs, elements, allies, levelling up,
-choosing to extract or go deeper, hosting. Coins and experience are lost when a new
-run starts.
+**Stash (first part):** the game opens on the stash screen, which is saved in the
+browser. It has a 10x12 grid, two 1x2 pockets, all the equipment slots (the
+backpack's own grid appears below them) and a deckbox slot. Items are picked up by click and hold,
+turned with R and dropped to place them; a green or red outline shows whether they
+fit. Dropping an item on a full slot swaps the two. Sleeves are dropped on found
+cards. Class cards are clicked in or out of the deckbox, and found cards are
+clicked or dragged. "Enter the dungeon" starts a run with the deckbox's cards as the
+hand. Rules and sizes are in [src/engine/stash.ts](../src/engine/stash.ts) and
+[src/data/gear.json](../src/data/gear.json).
+
+**Not built:** runs do not change the stash yet (nothing found is kept, nothing is
+lost), and items cannot be found in the dungeon, so "Add test items" stands in for
+loot. Also outpost, equipped items doing anything, sleeve containers, shop
+floors, saving runs, elements, allies, levelling up, choosing to extract or go
+deeper, hosting. Coins and experience are lost when a new run starts.
+
+### Choices made while building the stash
+Kris has not ruled on these, so they can change.
+- Found cards and sleeves are 1x1. Deckboxes are 1x2. Satchel 2x2 holding 3x3,
+  rucksack 3x3 holding 4x5, buckler 2x2.
+- A backpack cannot go inside another backpack.
+- Each deckbox keeps its own found cards. Class cards follow whichever deckbox is
+  equipped.
+- The deckbox slot can never be empty: drop another deckbox on it to swap.
+- Sleeves cannot go on class cards, since those are never lost.
+- Ctrl+click on a sleeved card takes the sleeve off into free stash space. Holding
+  the click picks the sleeve up instead, so it can be dragged onto another card.
+- Escape drops a held item back where it was.
+- A two-handed item (the warmaul) can go in either hand slot, but only while the
+  other hand is empty. The other hand then shows as taken.
+- Dropping an item on a full slot swaps them. The item coming out goes where the new
+  one was, or to free stash space if it does not fit there. Dropping a one-handed
+  item on either hand while a two-handed item is equipped sends the two-handed item
+  to the stash the same way.
+- Hovering over any item shows a tooltip: its full name, its type (such as "Two-handed
+  weapon" or "Sleeved card"), what it does, its size and its vendor value. Cards also
+  show their face full size. Every item is worth 1 coin until vendors are built.
+- The whole screen scales with the window, from one grid cell size of 28 to 72 pixels.
+  Below 28 the page scrolls instead. Names too long for their tile are cut short with
+  "…" word by word, and the tooltip gives the full name. The sizes each column needs
+  are in `FIT` at the top of [src/ui/Stash.tsx](../src/ui/Stash.tsx), to retune when
+  the layout changes.
 
 ### Floors
 | Floor | Layout | Enemies | Exit |
@@ -128,46 +232,49 @@ Kris has not ruled on these, so they can change.
 - The player can extract as soon as they reach the exit, without killing everything.
 
 ### Difficulty
-A simple bot plays 300 runs as part of the tests. It reaches floor 2 in 57% of runs
-and extracts in 25%; most failures are from running out of cards. Kris should do
-better than the bot. The cause is the turn budget: seven cards give at most 28 turns,
-and floor 1 takes about 13. Before prep room
-rewards, a two-room floor 2 dropped the bot to 3%, so it was cut to one room.
+A bot plays 300 runs as part of the tests. It follows Kris's tips: focus one enemy
+at a time, keep out of enemy reach, hold back after opening a door, and head for the
+exit instead of clearing every room. It looks at the enemy actions revealed each
+round, but never at hidden rooms or upcoming modifier draws.
+
+It extracts in 89% of runs (25% before these tips). 9% run out of cards and 2% are
+killed. It reaches floor 2 with about 6 health and 4 to 5 cards left, and a run lasts
+about 14 rounds.
+Since Kris never fails either, the game can now be made harder.
 
 ## Open questions
 1. How often should extraction be offered once there are more than two floors?
-2. Is the difficulty right? Kris said floor 2 felt good before prep rooms, and has
-   not commented on running out of cards.
+2. Is the difficulty right? Kris never fails, so the bot is being improved first and
+   the game made harder after.
 3. Are the prep room prices and amounts right, and what other rewards should exist?
 4. Should one half of a card become stronger based on a player choice, and how?
 5. What should the setting, hero, cards, items, enemies and floors be called?
 6. Which icon should replace the shocked face for Exposed?
    (Replace `src/assets/exposed.png`.)
-7. What do elements do, and what is experience spent on?
+7. What do elements do, and how much experience does each level need?
+8. Where does a sleeved card go when it does not fit in the starting deckbox and
+   the stash is full? (See the edge case under "Cards you own".)
 
 ## Proposed
 - Extraction point every 3 floors, at about 8 turns per floor. (Floor 1 currently
   takes about 13.)
 - Running out of cards fails the run. (Built this way.)
-- Cards added during a run last only for that run. (Built this way.)
-- A free basic loadout is always available.
-- Stashed items are always safe.
-- Progress saves after every turn, so closing the browser cannot undo a loss.
 
 ## Next steps
 
 ### 1. Test the prep room
 Kris plays it and adjusts prices and rewards. Then floor 2 can get bigger again.
 
-### 2. Outpost and stash
-Needs Kris's go-ahead, and approval of the proposed loadout, stash and save rules.
-- Outpost screen: where the player starts and where each run ends. Shows banked
-  coins, experience and the stash.
-- Gear: a few simple items, such as a weapon that adds 1 to attacks or armour that
-  adds health. The player chooses what to take in, and loses it if they fail to
-  extract.
-- Shop: spend coins to replace lost gear.
-- Saving: progress stays when the browser is closed.
+### 2. Connect the stash to runs
+- Loot found in the dungeon goes into the backpack or pockets, or a card into the
+  deckbox.
+- Extracting keeps everything carried. Failing loses it, except class cards,
+  sleeved cards and the starting deckbox (see the edge case under "Cards you own").
+- Saving after every turn.
+
+### 3. Levels and outpost
+- Levels 1 to 3, with a choice of class cards at each new level.
+- The outpost: not planned yet.
 
 ### Later
 More floors with the choice to extract or go deeper, shop and reward floors,
