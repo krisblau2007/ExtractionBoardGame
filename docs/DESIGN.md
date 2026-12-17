@@ -298,9 +298,15 @@ effects" summary. Consumables work only from the belt, a new
 equipment slot. Items can be limited to classes. Values are size times rarity, and
 a Sell button at the stash turns items into coins.
 
-**3D board:** [src/board/Board.ts](../src/board/Board.ts) draws the board with Three.js
+**3D board:** [src/tabletop/](../src/tabletop/) draws the board with Three.js
 in place of the 2D PixiJS board, behind the same interface, so the rules and menus
-did not change. Tiles are raised hexes on a dark table. The map's edges have low walls,
+did not change. It has three parts that never talk to each other directly:
+- `board/` is the map: tiles, walls, doors, objects, loot and highlights.
+- `pieces/` is the miniatures: figures, animations, health bars and effects.
+- `render/` is what both are drawn with: the renderer, lights, colours and materials.
+
+`Tabletop.ts` sits above them. It is what the interface talks to, and it passes each
+part what it needs. Tiles are raised hexes on a dark table. The map's edges have low walls,
 doors stand in their wall, and the stairs are steps down into the floor. The
 extraction hex has a glowing beacon. Units are placeholder miniatures made of simple
 shapes, on round bases with a blue (hero) or red (enemy) rim: the hero is a

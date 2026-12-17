@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Board, type Highlight } from '../board/Board';
+import { Tabletop, type Highlight } from '../tabletop/Tabletop';
 import { heroReach, heroTargets } from '../engine/board';
 import { CARDS, ENEMIES, FLOORS, FREE_MOVE } from '../engine/data';
 import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
@@ -42,7 +42,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   /** Cards selected to negate an attack. */
   const [picks, setPicks] = useState<string[]>([]);
   const [restPick, setRestPick] = useState(false);
-  const [board, setBoard] = useState<Board | null>(null);
+  const [tabletop, setTabletop] = useState<Tabletop | null>(null);
   const [hovered, setHovered] = useState<Hex | null>(null);
   /** Turn order while an action is animating, when `state` is still the one before it. */
   const [live, setLive] = useState<{ order: Turn[]; current: string | null } | null>(null);
@@ -67,19 +67,19 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   useEffect(() => { if (outcome) saveProfile(outcome.profile); }, [outcome]);
 
   useEffect(() => {
-    let current: Board | null = null;
+    let current: Tabletop | null = null;
     let gone = false;
-    void Board.create(host.current!).then((b) => {
+    void Tabletop.create(host.current!).then((b) => {
       if (gone) return b.destroy();
       current = b;
       b.show(state);
-      setBoard(b);
+      setTabletop(b);
     });
-    return () => { gone = true; current?.destroy(); setBoard(null); };
+    return () => { gone = true; current?.destroy(); setTabletop(null); };
   }, []);
 
   async function act(action: Action): Promise<GameState | undefined> {
-    if (busy || !board) return;
+    if (busy || !tabletop) return;
     let next: GameState;
     try {
       next = apply(state, action);
@@ -90,15 +90,15 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     setProblem('');
     setBusy(true);
     setRestPick(false);
-    board.highlight(new Map());
-    await board.play(next.events, next, (e) => {
+    tabletop.highlight(new Map());
+    await tabletop.play(next.events, next, (e) => {
       if (e.t === 'order') setLive({ order: e.order, current: null });
       if (e.t === 'turn') setLive((l) => ({ order: l?.order ?? turnOrder(state), current: e.who }));
     });
     // A free move used up leaves nothing else to do, so the turn ends by itself. Stopping it early does not.
     if (action.type === 'move' && next.prep && next.active === FREE_MOVE && next.usedMove && !next.moving) {
       next = apply(next, { type: 'endTurn' });
-      await board.play(next.events, next, () => {});
+      await tabletop.play(next.events, next, () => {});
     }
     setState(next);
     setLive(null);
@@ -153,12 +153,12 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const usable = useMemo(() => (busy ? [] : Object.keys(state.objects).filter((k) => canUse(state, k))), [state, busy]);
 
   useEffect(() => {
-    board?.highlight(new Map([...marks, ...usable.map((k) => [k, 'use'] as const)]));
-  }, [board, marks, usable]);
+    tabletop?.highlight(new Map([...marks, ...usable.map((k) => [k, 'use'] as const)]));
+  }, [tabletop, marks, usable]);
 
-  if (board) {
-    board.onHover = setHovered;
-    board.onHex = (h: Hex) => {
+  if (tabletop) {
+    tabletop.onHover = setHovered;
+    tabletop.onHex = (h: Hex) => {
       if (usable.includes(key(h))) return void use(key(h));
       if (!aiming || !marks.has(key(h))) return;
       if (aiming.half === 'move') {
@@ -171,7 +171,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         if (target) void act({ type: 'attack', basic: aiming.basic, target: target.id });
       }
     };
-    if (import.meta.env.DEV) Object.assign(window, { game: { state, board, marks, usable, busy } });
+    if (import.meta.env.DEV) Object.assign(window, { game: { state, tabletop, marks, usable, busy } });
   }
 
   const aimedHalf = aiming && !state.moving ? (aiming.half === 'attack' ? attackHalf(state, aiming.basic) : moveHalf(state, aiming.basic)) : null;
@@ -313,18 +313,18 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         </p>
       </footer>
 
-      {tipUnit && board && <Tooltip unit={tipUnit} order={order} at={board.screenOf(tipUnit.at)} />}
+      {tipUnit && tabletop && <Tooltip unit={tipUnit} order={order} at={tabletop.screenOf(tipUnit.at)} />}
 
-      {tipObject && board && (
-        <Tip at={board.screenOf(hovered)}>
+      {tipObject && tabletop && (
+        <Tip at={tabletop.screenOf(hovered)}>
           <h3>{OBJECTS[tipObject.kind].name}</h3>
           <p>{tipObject.used ? 'Already used.' : OBJECTS[tipObject.kind].about}</p>
           {!tipObject.used && <p>{usable.includes(key(hovered)) ? 'Click to use.' : 'Move next to it to use it.'}</p>}
         </Tip>
       )}
 
-      {tipSack && board && (
-        <Tip at={board.screenOf(hovered)}>
+      {tipSack && tabletop && (
+        <Tip at={tabletop.screenOf(hovered)}>
           <h3>{tipSack.name}</h3>
           <p>Stand on it with your move finished, then open it.</p>
         </Tip>
