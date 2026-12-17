@@ -1,6 +1,6 @@
 import { enemyPath, heroReach, inReach, routes, tileAt, type Step } from '../src/engine/board';
 import { CARDS, ENEMIES, FREE_MOVE } from '../src/engine/data';
-import { apply, attackHalf, canDescend, canExtract, canRest, canUse, coins, lootGrid, menderPrice, moveHalf, openable, reactions, readyItems, whyNotItem, whyNotUseItem } from '../src/engine/game';
+import { apply, attackHalf, autoKeep, canDescend, canExtract, canRest, canUse, coins, lootGrid, menderPrice, moveHalf, openable, reactions, readyItems, whyNotItem, whyNotUseItem } from '../src/engine/game';
 import { priceOf } from '../src/engine/loot';
 import { beltGrid, carryGrids, findSpaceIn, GEAR, inGrid, inSlot, itemValue, SLOTS, vendorValue, type Slot, type Thing } from '../src/engine/stash';
 import { distance, key, parseKey, same, type Hex } from '../src/engine/hex';
@@ -22,6 +22,8 @@ import type { Action, GameState, Unit } from '../src/engine/types';
 export type Style = 'exit' | 'loot';
 
 export function botAction(s: GameState, style: Style = 'exit'): Action {
+  // Take the card the game would: better for its own attacks, worse for enemy attacks on it.
+  if (s.phase === 'pick' && s.picking) return { type: 'pickModifier', index: autoKeep(s.picking.draw.base, s.picking.draw.drawn, s.picking.draw.edge) };
   if (style === 'loot') {
     const greedy = greedyAction(s);
     if (greedy) return greedy;

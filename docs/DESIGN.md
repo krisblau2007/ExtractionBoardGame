@@ -228,6 +228,18 @@ Still being worked out with Kris; see "Open questions".
 - To negate the damage from a single attack, the player can lose one card from
   their hand or two from their discards.
 
+### Modifier draws (17 December 2026)
+- Every attack shows its modifier draw: the attack, the card drawn, and the total.
+- A ranged attack at an adjacent target has disadvantage: two modifiers are drawn
+  and the worse is used. Advantage draws two and uses the better.
+- The game picks the card for monsters and allies. The player picks their own card,
+  since a lower one may sometimes suit them better (for a quest, or to favour an
+  effect over damage).
+- When a monster attacks the player with disadvantage, the player picks which card
+  it uses.
+- Whether an attack has advantage or disadvantage shows while choosing a target.
+- Drawing a x2 or a x0 shuffles that deck at the end of the round, as in Gloomhaven.
+
 ### Kept from Gloomhaven/Frosthaven
 Damage modifier deck; limited action deck; discarded vs lost cards; long and
 short rests; similar health and damage numbers; elements; hex grid; doors that
@@ -347,6 +359,28 @@ Kris has not ruled on these, so they can change.
   "…" word by word, and the tooltip gives the full name. The sizes each column needs
   are in `FIT` at the top of [src/ui/Stash.tsx](../src/ui/Stash.tsx), to retune when
   the layout changes.
+
+### Choices made while building the modifier draw
+Kris has not ruled on these, so they can change.
+- The draw is shown at the bottom of the side panel, under the log, in a space of
+  fixed height. The log scrolls above it. The cards flip over one after the other,
+  then the total appears. The last draw stays on show until the next one.
+- Below the draw are both decks: cards left, cards discarded, and a note when a deck
+  will be shuffled at the end of the round.
+- The player chooses whenever the choice is in their favour: their own attack with
+  advantage, and a monster's attack on them with disadvantage. Their own attack with
+  disadvantage always uses the worse card, since choosing would cancel it. A monster's
+  attack with advantage uses the better card for it.
+- The choice comes before the hit, so the player sees the damage first, then decides
+  whether to negate it as usual. Either card can be picked, also the one that hurts more.
+- Advantage and disadvantage together cancel out, as in Frosthaven.
+- Nothing gives advantage yet. An attack gets it with `"advantage": true` in
+  [cards.json](../src/data/cards.json).
+- While aiming an attack, targets are labelled "▼ Disadvantage" or "▲ Advantage" above
+  their health bar, and the hint says why.
+- Both cards drawn count: a x2 or x0 that was drawn but not used still shuffles the deck.
+- An empty deck is shuffled at once.
+- The miss card is shown as x0.
 
 ### Choices made while building the 3D board
 Kris has not ruled on these, so they can change.

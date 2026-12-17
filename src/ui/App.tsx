@@ -2,13 +2,14 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Tabletop, type Highlight } from '../tabletop/Tabletop';
 import { heroReach, heroTargets } from '../engine/board';
 import { CARDS, ENEMIES, FLOORS, FREE_MOVE } from '../engine/data';
-import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, keptXp, longRestHeal, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
+import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, heroEdge, keptXp, longRestHeal, modified, modLabel, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
 import { key, same, type Hex } from '../engine/hex';
 import { packForRun, returnFromRun, type Profile, type RunOutcome } from '../engine/stash';
-import type { Action, GameState, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
+import type { Action, Edge, GameEvent, GameState, ModifierDeck, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
 import { CardFace } from './CardFace';
 import { ItemBar } from './Items';
 import { InventoryWindow } from './Loot';
+import { ModifierPanel, type Shown } from './Modifiers';
 import { ConfirmCard, ConfirmLeave, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
 import { loadProfile, saveProfile, StashScreen } from './Stash';
 
@@ -58,6 +59,11 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const [looking, setLooking] = useState<string | null>(null);
   /** Why the last action was refused. */
   const [problem, setProblem] = useState('');
+  /** The latest modifier draw, kept on show until the next one. */
+  const [shown, setShown] = useState<Shown | null>(null);
+  /** The modifier decks while an action is animating, as they are after each draw. */
+  const [liveDecks, setLiveDecks] = useState<{ hero?: ModifierDeck; enemy?: ModifierDeck }>({});
+  const [shuffles, setShuffles] = useState({ hero: 0, enemy: 0 });
   const host = useRef<HTMLDivElement>(null);
   const won = state.phase === 'extracted';
   const over = won || state.phase === 'failed';
@@ -94,14 +100,16 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     await tabletop.play(next.events, next, (e) => {
       if (e.t === 'order') setLive({ order: e.order, current: null });
       if (e.t === 'turn') setLive((l) => ({ order: l?.order ?? turnOrder(state), current: e.who }));
+      showModifiers(e);
     });
     // A free move used up leaves nothing else to do, so the turn ends by itself. Stopping it early does not.
     if (action.type === 'move' && next.prep && next.active === FREE_MOVE && next.usedMove && !next.moving) {
       next = apply(next, { type: 'endTurn' });
-      await tabletop.play(next.events, next, () => {});
+      await tabletop.play(next.events, next, showModifiers);
     }
     setState(next);
     setLive(null);
+    setLiveDecks({});
     setPicks([]);
     // The camera moves when the map changes, which would leave a tooltip behind.
     if (next.floor !== state.floor || next.events.some((e) => e.t === 'reveal')) setHovered(null);
@@ -109,6 +117,19 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     setMode(next.phase === 'act' && (next.moving || (next.active === FREE_MOVE && !next.usedMove)) ? { half: 'move', basic: false } : null);
     setBusy(false);
     return next;
+  }
+
+  /** Shows modifier draws and shuffles as they are animated. Names come from `state`, where the target is still alive. */
+  function showModifiers(e: GameEvent) {
+    if (e.t === 'shuffle') {
+      setLiveDecks((d) => ({ ...d, [e.side]: e.deck }));
+      setShuffles((n) => ({ ...n, [e.side]: n[e.side] + 1 }));
+    }
+    if (e.t !== 'draw') return;
+    setLiveDecks((d) => ({ ...d, [e.draw.side]: e.deck }));
+    const names: [string, string] = [unitName(state, e.draw.attacker), unitName(state, e.draw.target)];
+    // Choosing a card with advantage settles the draw already on show, so its cards do not flip again.
+    setShown((p) => ({ draw: e.draw, names, n: p && p.draw.kept === null && e.draw.kept !== null ? p.n : (p?.n ?? 0) + 1 }));
   }
 
   function choose(id: string) {
@@ -149,6 +170,20 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     }
     return m;
   }, [state, aiming, busy]);
+
+  /** Targets the aimed attack would hit with advantage or disadvantage, by unit id. */
+  const edges = useMemo(() => {
+    const m = new Map<string, Edge>();
+    if (aiming?.half !== 'attack' || busy) return m;
+    const half = attackHalf(state, aiming.basic);
+    for (const e of heroTargets(state, half.range)) {
+      const edge = heroEdge(state, half, e);
+      if (edge) m.set(e.id, edge);
+    }
+    return m;
+  }, [state, aiming, busy]);
+
+  useEffect(() => { tabletop?.markEdges(edges); }, [tabletop, edges]);
 
   const usable = useMemo(() => (busy ? [] : Object.keys(state.objects).filter((k) => canUse(state, k))), [state, busy]);
 
@@ -202,6 +237,13 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
       <aside>
         <TurnOrder order={order} current={current} round={state.round} />
         <Log lines={state.log} />
+        <ModifierPanel
+          shown={shown}
+          hero={liveDecks.hero ?? state.heroMods}
+          enemy={liveDecks.enemy ?? state.enemyMods}
+          shuffles={shuffles}
+          onPick={state.phase === 'pick' && !busy ? (index) => act({ type: 'pickModifier', index }) : undefined}
+        />
       </aside>
 
       <footer>
@@ -275,7 +317,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         {state.phase === 'act' && state.active && (
           <>
             <div className="bar">
-              <p>{hint(state, aiming, marks.size)}</p>
+              <p>{hint(state, aiming, marks.size)}{edgeHint(edges)}</p>
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {openButtons}
               {hasEffect && (
@@ -304,6 +346,17 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
               <ItemBar state={state} busy={busy} act={act} aiming={aiming?.half ?? null} />
             </div>
           </>
+        )}
+        {state.phase === 'pick' && state.picking && (
+          <div className="bar">
+            <p>{state.picking.draw.side === 'hero'
+              ? <><strong>Advantage:</strong> choose which modifier to use against {unitName(state, state.picking.draw.target)}.</>
+              : <><strong>Disadvantage:</strong> {unitName(state, state.picking.draw.attacker)} attacks you. Choose which modifier it uses.</>}</p>
+            {state.picking.draw.drawn.map((m, i) => {
+              const total = modified(state.picking!.draw.base, m);
+              return <button key={i} disabled={busy} onClick={() => act({ type: 'pickModifier', index: i })}>Use {modLabel(m)}: {m === 'miss' ? 'miss' : `Attack ${total}`}</button>;
+            })}
+          </div>
         )}
         {problem && <p className="problem" role="alert">{problem}</p>}
         <p className="piles">
@@ -362,6 +415,22 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
 }
 
 const names = (ids: string[]) => (ids.length ? ids.map((id) => CARDS[id].name).join(', ') : 'none');
+
+/** 'You', or the enemy's name. Looks in hidden rooms too, for enemies revealed by this action. */
+function unitName(s: GameState, id: string): string {
+  if (id === 'hero') return 'You';
+  const u = [...s.enemies, ...s.hidden].find((e) => e.id === id);
+  return u ? ENEMIES[u.type].name : 'Enemy';
+}
+
+/** Explains the labels over targets with advantage or disadvantage. */
+function edgeHint(edges: Map<string, Edge>): string {
+  const kinds = new Set(edges.values());
+  const parts = [];
+  if (kinds.has('disadvantage')) parts.push(' Enemies marked Disadvantage are next to you: a ranged attack at them draws two modifiers and uses the worse.');
+  if (kinds.has('advantage')) parts.push(' Enemies marked Advantage: two modifiers are drawn and you choose one.');
+  return parts.join('');
+}
 
 const useLabel = (o: PrepObject) => (o.kind === 'chest' && o.used ? 'Look in chest' : OBJECTS[o.kind].use);
 

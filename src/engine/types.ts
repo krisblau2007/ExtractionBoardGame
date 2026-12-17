@@ -10,7 +10,8 @@ interface HalfEffects {
   heal?: number;
   lost?: boolean;
 }
-export interface AttackHalf extends HalfEffects { amount: number; range: number; all?: boolean }
+/** `advantage`: draw two modifiers and choose one. */
+export interface AttackHalf extends HalfEffects { amount: number; range: number; all?: boolean; advantage?: boolean }
 export interface MoveHalf extends HalfEffects { amount: number; jump?: boolean }
 export interface Card { id: string; name: string; initiative: number; attack: AttackHalf | null; move: MoveHalf; rarity?: string }
 
@@ -60,10 +61,32 @@ export interface Effect {
 export interface Unit { id: string; type: string; at: Hex; hp: number; maxHp: number; effects: Effect[] }
 
 export type Modifier = '0' | '+1' | '-1' | '+2' | '-2' | 'x2' | 'miss';
+/** `reshuffle` is set when a x2 or a miss (x0) is drawn: the deck is then shuffled at the end of the round. */
 export interface ModifierDeck { draw: Modifier[]; discard: Modifier[]; reshuffle: boolean }
 
-/** In 'defend', an enemy's attack is waiting for the player to take or negate it. */
-export type Phase = 'choose' | 'act' | 'defend' | 'extracted' | 'failed';
+/**
+ * Advantage draws two modifiers and uses the better; disadvantage draws two and uses the worse. Together they cancel
+ * out. A ranged attack at an adjacent target has disadvantage.
+ */
+export type Edge = 'advantage' | 'disadvantage';
+
+/** The modifiers drawn for one attack. `kept` is the index of the one used, or null while the hero chooses. */
+export interface Draw {
+  side: 'hero' | 'enemy';
+  attacker: string;
+  target: string;
+  /** The attack before its modifier. */
+  base: number;
+  drawn: Modifier[];
+  kept: number | null;
+  edge: Edge | null;
+}
+
+/**
+ * In 'defend', an enemy's attack is waiting for the player to take or negate it. In 'pick', the player is choosing
+ * one of two drawn modifiers: for their own attack with advantage, or an enemy's attack on them with disadvantage.
+ */
+export type Phase = 'choose' | 'act' | 'pick' | 'defend' | 'extracted' | 'failed';
 
 /** One line of the initiative order. Initiative is null until it is revealed. */
 export interface Turn {
@@ -85,7 +108,11 @@ export type GameEvent =
   | { t: 'effects'; id: string; effects: Effect[] }
   | { t: 'heal'; id: string; amount: number }
   | { t: 'die'; id: string }
-  | { t: 'reveal' };
+  | { t: 'reveal' }
+  /** Modifiers drawn for an attack, shown before the hit lands, with the deck as it is after the draw. */
+  | { t: 'draw'; draw: Draw; deck: ModifierDeck }
+  /** A modifier deck was shuffled. */
+  | { t: 'shuffle'; side: 'hero' | 'enemy'; deck: ModifierDeck };
 
 /** Plain data, so it can be saved as JSON. */
 export interface GameState {
@@ -123,6 +150,8 @@ export interface GameState {
   moving: { left: number; jump: boolean } | null;
   heroMods: ModifierDeck;
   enemyMods: ModifierDeck;
+  /** In the 'pick' phase: the draw to choose from. For the hero's attack, also its half and the other targets still to hit. */
+  picking: { draw: Draw; rest: string[]; half: AttackHalf | null } | null;
   enemyDecks: Record<string, number[]>;
   /** Index of the action each enemy type drew this round. */
   enemyActions: Record<string, number>;
@@ -160,6 +189,8 @@ export type Action =
   | { type: 'openLoot'; container: string }
   /** Lose no cards to take the hit; one from hand or two discarded to negate it. */
   | { type: 'defend'; lose: string[] }
+  /** Which of the two drawn modifiers to use, in the 'pick' phase. */
+  | { type: 'pickModifier'; index: number }
   | { type: 'endTurn' }
   | { type: 'openChest' }
   /** Buys the shop's stock at this index. */
