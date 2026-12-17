@@ -11,9 +11,10 @@
     "loot-report": "node scripts/loot-report.mjs"
   },
   "dependencies": {
-    "pixi.js": "^8.23.0",
+    "@types/three": "^0.187.0",
     "react": "^19.3.1",
-    "react-dom": "^19.3.1"
+    "react-dom": "^19.3.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

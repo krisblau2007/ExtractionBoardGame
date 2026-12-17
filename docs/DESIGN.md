@@ -1,7 +1,7 @@
 # Game design
 
 - **Decided**: came from Kris.
-- **Current state**: what is built, as of 14 December 2026.
+- **Current state**: what is built, as of 17 December 2026.
 - **Open questions**: waiting on Kris.
 - **Proposed**: suggestions that still need Kris's approval.
 - **Next steps**: what to build, in order.
@@ -28,6 +28,12 @@ deck, give items or money, or let the player spend money.
 - For now, floor 1 has no extraction: the player must go down to floor 2.
 - Later floors begin with a small prep room with a door, where the player can rest
   or prepare before starting the floor.
+
+### Dungeons (17 December 2026)
+- There will be several dungeons of different difficulty. Harder dungeons have
+  better loot to make up for it.
+- The end of the easiest dungeon must be reachable with gear no better than rare
+  (blue).
 
 ### Prep rooms
 - The prep room is where the player is rewarded for completing the last floor. There
@@ -229,11 +235,22 @@ hide what is behind them; hex types such as traps, obstacles and restrictive
 hexes; an upgradable outpost; equipment loadouts; enemies, allies and players.
 
 ### Technology
-TypeScript, PixiJS (board), React (menus and cards), Vite (build), Vitest (tests),
+TypeScript, Three.js (3D board), React (menus and cards), Vite (build), Vitest (tests),
 Cloudflare (hosting).
 
 The rules engine stays separate from the graphics, uses seeded randomness, and
 loads cards, enemies and maps from data files.
+
+### Board in 3D (17 December 2026)
+- The board is 3D: a tabletop with hex tiles and miniatures, seen from a fixed angled
+  camera. Part of the appeal is seeing the characters, so they should look good up
+  close.
+- Only the rarest gear changes how the hero's miniature looks, for now. Each item
+  changes the part of the model it is worn on. A colour change is the placeholder.
+- Every character and model must be an original design. Check each new design
+  against existing IP (especially Warhammer 40k): if someone who knows the original
+  would say "that's a [thing]", it is too close. Same genre is fine; the same look
+  is not.
 
 ### Interface
 - Show the initiative order, with the card or action each side has chosen.
@@ -281,6 +298,17 @@ effects" summary. Consumables work only from the belt, a new
 equipment slot. Items can be limited to classes. Values are size times rarity, and
 a Sell button at the stash turns items into coins.
 
+**3D board:** [src/board/Board.ts](../src/board/Board.ts) draws the board with Three.js
+in place of the 2D PixiJS board, behind the same interface, so the rules and menus
+did not change. Tiles are raised hexes on a dark table. The map's edges have low walls,
+doors stand in their wall, and the stairs are steps down into the floor. The
+extraction hex has a glowing beacon. Units are placeholder miniatures made of simple
+shapes, on round bases with a blue (hero) or red (enemy) rim: the hero is a
+scavenger-knight with a salvage pack, the Rust Husk a hunched rusted lump, the
+Arbalist a hooded crossbow figure. They hop from hex to hex, lunge to attack, flash red
+when hit and topple when they die. Health bars, effect icons and damage numbers are
+HTML over the board, so they stay sharp.
+
 **Not built:** saving during a run (closing the browser mid-run cancels the run, as
 if it never happened), outpost, sleeve containers, shop floors, buying at the
 outpost, elements, allies, levelling up, keeping
@@ -313,6 +341,22 @@ Kris has not ruled on these, so they can change.
   "…" word by word, and the tooltip gives the full name. The sizes each column needs
   are in `FIT` at the top of [src/ui/Stash.tsx](../src/ui/Stash.tsx), to retune when
   the layout changes.
+
+### Choices made while building the 3D board
+Kris has not ruled on these, so they can change.
+- "Rarest" means epic and legendary. Epic gear turns its part purple and legendary
+  gold, metallic, matching the rarity edge colours on item tiles.
+- Parts: helmet the head, body armour the torso, boots the legs, the first hand the
+  right arm and blade, the second hand the left arm, the amulet a gem on the chest.
+  A two-handed item covers both arms. Rings have no part yet.
+- The camera looks down at 56 degrees from the south and frames every revealed hex,
+  as the 2D board did. It cannot be turned or zoomed.
+- Enemies turn to face the hero. The hero faces the way it last moved or attacked.
+- Loot sacks and caches are drawn large, with a faint gold ring, in the middle of their
+  hex. They move to the edge of the hex while a miniature stands there, so it does
+  not hide them. (Kris found them too small and hard to see at the edge.)
+- Notes on free models, licences and how to fit them are in
+  [MODELDESIGN.md](MODELDESIGN.md).
 
 ### Floors
 | Floor | Layout | Enemies | Exit |
@@ -443,11 +487,25 @@ common, 450 uncommon, 76 rare, 9 epic, 1 legendary.
 8. How should the deckbox be edited during a run, beyond "discarded and lost cards
    stay in"? For now, found cards can come out only from the hand, and class cards
    never.
+9. Are harder dungeons open to everyone from the start, or unlocked (by level, or by
+   extracting from the end of the dungeon before)?
+10. How many floors per dungeon, and how many rooms per floor? (See "Proposed".)
 
 ## Proposed
 - Extraction point every 3 floors, at about 8 turns per floor. (Floor 1 currently
   takes about 13.)
 - Running out of cards fails the run. (Built this way.)
+- More floors with fewer rooms: 1 or 2 rooms a floor, about 6 to 8 rounds each. The
+  prep room between floors is where the player recovers and decides whether to go on,
+  so more floors means more of the extraction game's key decision. A 3-room floor 1
+  already leaves the bot with 4 to 5 of its 7 cards. To keep recovery from becoming too
+  easy, not every prep room needs a reward, and mender prices already rise.
+- Dungeon tiers set by data: each dungeon names its floors, enemy strength and loot
+  pools. The pools' rarity improvement already gives harder dungeons better loot.
+- Check the "rare gear is enough" rule with the bot: let it play the easiest dungeon
+  with gear capped at rare, and aim for a set extraction rate.
+- The easiest dungeon should still be worth playing for experienced players, since it
+  is where they rebuild gear after losing it.
 
 ## Next steps
 
@@ -458,7 +516,12 @@ Kris plays it and adjusts the pools, rarities and prices.
 Kris plays with the new items, belts, consumables and the Sell window, and tunes
 values and abilities.
 
-### 3. Levels and outpost
+### 3. Look of the game
+Kris plays on the 3D board. Then choose an art style (for example low-poly, or a
+painted-miniature look) and an original look for the setting and the hero, before
+real models replace the placeholders.
+
+### 4. Levels and outpost
 - Levels 1 to 3, with a choice of class cards at each new level.
 - The outpost: not planned yet.
 

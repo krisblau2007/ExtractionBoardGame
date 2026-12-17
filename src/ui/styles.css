@@ -16,8 +16,18 @@ h1 { font-size: 20px; margin: 0 auto 0 0; }
 .stat span { color: var(--dim); font-size: 13px; }
 .stat strong { font-size: 18px; font-variant-numeric: tabular-nums; }
 
-.board { min-width: 0; min-height: 0; overflow: hidden; }
+.board { min-width: 0; min-height: 0; overflow: hidden; position: relative; }
 .board canvas { display: block; touch-action: none; }
+.board-overlay { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.unit-tag { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.unit-tag .badges { display: flex; gap: 4px; }
+.unit-tag .badge { position: relative; display: flex; align-items: center; }
+.unit-tag .badge b { margin-left: -6px; font: bold 13px 'Segoe UI', sans-serif; color: #fff; -webkit-text-stroke: 3px var(--iron); paint-order: stroke; }
+.unit-tag .hp { position: relative; width: 48px; height: 10px; padding: 1px; background: #10181b; border-radius: 3px; }
+.unit-tag .hp i { display: block; height: 100%; background: #4f9a5e; border-radius: 2px; }
+.unit-tag .hp i.low { background: #e0653a; }
+.unit-tag .hp b { position: absolute; left: calc(100% + 4px); top: 50%; translate: 0 -50%; font: bold 15px Georgia, serif; color: #fff; -webkit-text-stroke: 3px #10181b; paint-order: stroke; }
+.float-text { position: absolute; left: 0; top: 0; font: bold 26px Georgia, serif; -webkit-text-stroke: 5px #10181b; paint-order: stroke; white-space: nowrap; }
 
 aside { display: flex; flex-direction: column; min-height: 0; padding: 14px 16px; gap: 16px; background: var(--plate); border-left: 2px solid var(--rivet); font-size: 14px; }
 aside h2 { font-size: 16px; margin: 0 0 8px; }
