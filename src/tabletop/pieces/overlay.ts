@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import exposedIcon from '../../assets/exposed.png';
-import type { Effect } from '../../engine/types';
+import type { Edge, Effect } from '../../engine/types';
 import type { Clock } from '../clock';
 import { TAG_HEIGHT } from '../world';
 
@@ -13,6 +13,8 @@ export interface Tag {
   bar: HTMLElement;
   num: HTMLElement;
   badges: HTMLElement;
+  /** A label for an attack against this unit with advantage or disadvantage. */
+  edge: HTMLElement;
   hp: number;
   max: number;
 }
@@ -33,9 +35,9 @@ export class Overlay {
   tag(hp: number, max: number): Tag {
     const el = document.createElement('div');
     el.className = 'unit-tag';
-    el.innerHTML = '<div class="badges"></div><div class="hp"><i></i><b></b></div>';
+    el.innerHTML = '<div class="edge"></div><div class="badges"></div><div class="hp"><i></i><b></b></div>';
     this.layer.appendChild(el);
-    return { el, hp, max, badges: el.querySelector('.badges')!, bar: el.querySelector('.hp i')!, num: el.querySelector('.hp b')! };
+    return { el, hp, max, edge: el.querySelector('.edge')!, badges: el.querySelector('.badges')!, bar: el.querySelector('.hp i')!, num: el.querySelector('.hp b')! };
   }
 
   /** Puts a health bar over a miniature standing at `over`. */
@@ -75,6 +77,11 @@ export function setHp(tag: Tag, hp: number, max: number) {
   tag.bar.style.width = `${Math.max(0, hp / max) * 100}%`;
   tag.bar.classList.toggle('low', hp / max <= 0.35);
   tag.num.textContent = String(hp);
+}
+
+export function markEdge(tag: Tag, edge: Edge | null) {
+  tag.edge.className = `edge ${edge ?? ''}`;
+  tag.edge.textContent = edge === 'advantage' ? '▲ Advantage' : edge === 'disadvantage' ? '▼ Disadvantage' : '';
 }
 
 /** One icon per kind of effect above the health bar, with its total. */

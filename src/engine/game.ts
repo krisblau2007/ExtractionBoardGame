@@ -7,7 +7,7 @@ import {
   carryGrids, countIn, countOf, create, deck as deckOf, DEBUG, displaced, findSpace, findSpaceIn, gearBonus, GEAR, gridOf, inGrid, inSlot,
   applySleeve, beltGrid, usesLeft, move as moveThing, newProfile, removeSleeve, SLOTS, packForRun, stow, thing, whyNot as stashWhyNot, whyNotSleeve, type Ability, type Slot, type Thing, type Bonus, type Profile, type Where,
 } from './stash';
-import type { Action, AttackHalf, Boost, EffectKind, EnemyAction, EnemyType, GameState, LootContainer, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
+import type { Action, AttackHalf, Boost, Draw, Edge, EffectKind, EnemyAction, EnemyType, GameState, LootContainer, Modifier, ModifierDeck, MoveHalf, ObjectKind, PrepObject, TileKind, Turn, Unit } from './types';
 
 /** `kit` is what the hero carries, from `packForRun`. The cards in its deckbox become the starting hand. */
 export function newRun(seed: number, kit: Profile = packForRun(newProfile())): GameState {
@@ -22,6 +22,7 @@ export function newRun(seed: number, kit: Profile = packForRun(newProfile())): G
     usedAttack: false, usedMove: false, activeLost: false, moving: null,
     heroMods: { draw: [], discard: [], reshuffle: false },
     enemyMods: { draw: [], discard: [], reshuffle: false },
+    picking: null,
     enemyDecks: {}, enemyActions: {},
     acting: null, queue: [], then: null, incoming: null, log: [], events: [],
     itemUse: {}, boost: noBoost(),
@@ -84,6 +85,7 @@ export function apply(prev: GameState, action: Action): GameState {
     case 'stopMoving': stopMoving(s); break;
     case 'openLoot': openLoot(s, action.container); break;
     case 'defend': defend(s, action.lose); break;
+    case 'pickModifier': pickModifier(s, action.index); break;
     case 'endTurn': endTurn(s); break;
     case 'openChest': openChest(s); break;
     case 'buyItem': buyItem(s, action.index); break;
@@ -247,23 +249,64 @@ function heroAttack(s: GameState, basic: boolean, target: string | null) {
   s.boost = { ...noBoost(), move: s.boost.move };
   useHalf(s, half);
   if (!chosen) return;
-  for (const e of half.all ? inRange : [chosen]) {
-    const adjacent = half.range > 1 && distance(s.hero.at, e.at) === 1;
-    s.events.push({ t: 'attack', id: 'hero', target: e.id });
-    const { amount: rolled, mod } = resolve(s, s.heroMods, half.amount, adjacent);
-    const amount = damageTo(e, rolled, mod);
-    say(s, `You hit ${ENEMIES[e.type].name} for ${amount} (${mod}).`);
-    e.hp -= amount;
-    s.events.push({ t: 'hit', id: e.id, amount, mod });
-    if (e.hp <= 0) {
-      s.events.push({ t: 'die', id: e.id });
-      say(s, `${ENEMIES[e.type].name} is destroyed.`);
-      s.xp += RULES.xpPerKill;
-      const type = ENEMIES[e.type];
-      if (type.loot) addContainer(s, 'sack', `${type.name} loot sack`, dropSpot(s, e.at), type.loot);
+  heroStrikes(s, (half.all ? inRange : [chosen]).map((e) => e.id), half);
+}
+
+/** Whether the hero's attack on this enemy has advantage or disadvantage. */
+export const heroEdge = (s: GameState, half: AttackHalf, target: Unit) => attackEdge(s.hero.at, target.at, half.range, half.advantage);
+
+/** Attacks each target in turn. Stops in the 'pick' phase when the player must choose a modifier. */
+function heroStrikes(s: GameState, targets: string[], half: AttackHalf) {
+  while (targets.length) {
+    const id = targets.shift()!;
+    const e = s.enemies.find((u) => u.id === id)!;
+    s.events.push({ t: 'attack', id: 'hero', target: id });
+    const draw = drawModifiers(s, 'hero', 'hero', id, half.amount, heroEdge(s, half, e));
+    if (draw.kept === null) {
+      s.picking = { draw, rest: targets, half };
+      s.phase = 'pick';
+      return;
     }
+    heroHits(s, draw);
   }
-  s.enemies = s.enemies.filter((e) => e.hp > 0);
+}
+
+function heroHits(s: GameState, draw: Draw) {
+  const e = s.enemies.find((u) => u.id === draw.target)!;
+  const mod = draw.drawn[draw.kept!];
+  const amount = damageTo(e, modified(draw.base, mod), mod);
+  say(s, `You hit ${ENEMIES[e.type].name} for ${amount} (${drawText(draw)}).`);
+  e.hp -= amount;
+  s.events.push({ t: 'hit', id: e.id, amount, mod });
+  if (e.hp > 0) return;
+  s.events.push({ t: 'die', id: e.id });
+  say(s, `${ENEMIES[e.type].name} is destroyed.`);
+  s.xp += RULES.xpPerKill;
+  const type = ENEMIES[e.type];
+  if (type.loot) addContainer(s, 'sack', `${type.name} loot sack`, dropSpot(s, e.at), type.loot);
+  s.enemies = s.enemies.filter((u) => u !== e);
+}
+
+/**
+ * The player chooses the modifier for their own attack with advantage, and for an enemy's attack on them with
+ * disadvantage. They may take either card, since a different one may sometimes suit them better.
+ */
+function pickModifier(s: GameState, index: number) {
+  need(s.phase === 'pick' && s.picking, 'There is no modifier to choose.');
+  const { draw, rest, half } = s.picking;
+  need(Number.isInteger(index) && index >= 0 && index < draw.drawn.length, 'Choose one of the drawn modifiers.');
+  s.picking = null;
+  draw.kept = index;
+  s.events.push({ t: 'draw', draw: structuredClone(draw), deck: structuredClone(draw.side === 'hero' ? s.heroMods : s.enemyMods) });
+  if (draw.side === 'enemy') {
+    // As after defending: the rest of the queue, and what follows it, set the phase from here.
+    s.phase = 'choose';
+    if (enemyHits(s, s.enemies.find((u) => u.id === draw.attacker)!, draw)) runQueue(s);
+    return;
+  }
+  s.phase = 'act';
+  heroHits(s, draw);
+  heroStrikes(s, rest, half!);
 }
 
 function heroMove(s: GameState, basic: boolean, to: Hex) {
@@ -388,11 +431,14 @@ function extract(s: GameState) {
 }
 
 function endRound(s: GameState) {
-  for (const deck of [s.heroMods, s.enemyMods]) {
+  for (const side of ['hero', 'enemy'] as const) {
+    const deck = side === 'hero' ? s.heroMods : s.enemyMods;
     if (!deck.reshuffle) continue;
     deck.draw = shuffle(s, [...deck.draw, ...deck.discard]);
     deck.discard = [];
     deck.reshuffle = false;
+    s.events.push({ t: 'shuffle', side, deck: structuredClone(deck) });
+    say(s, `${side === 'hero' ? 'Your' : 'The enemy'} modifier deck is shuffled, since a x2 or x0 was drawn.`);
   }
   s.enemyActions = {};
   s.acting = null;
@@ -829,20 +875,13 @@ function runQueue(s: GameState) {
       continue;
     }
     s.events.push({ t: 'attack', id: e.id, target: 'hero' });
-    const adjacent = type.range > 1 && distance(e.at, s.hero.at) === 1;
-    const { amount, mod } = resolve(s, s.enemyMods, attack, adjacent);
-    const damage = damageTo(s.hero, amount, mod);
-    s.incoming = { from: e.id, base: attack, mod, damage, shielded: 0, negated: false };
-    // The player is asked when they could negate the attack, or have an item to use against it.
-    if (damage > 0) {
-      const was = s.phase;
-      s.phase = 'defend';
-      if (canNegate(s) || reactions(s).length) return;
-      s.phase = was;
+    const draw = drawModifiers(s, 'enemy', e.id, 'hero', attack, attackEdge(e.at, s.hero.at, type.range));
+    if (draw.kept === null) {
+      s.picking = { draw, rest: [], half: null };
+      s.phase = 'pick';
+      return;
     }
-    takeHit(s);
-    if (!alive(s)) return;
-    endUnitTurn(s, e);
+    if (!enemyHits(s, e, draw)) return;
   }
   const { then } = s;
   s.then = null;
@@ -860,10 +899,28 @@ function runQueue(s: GameState) {
   }
 }
 
+/** Lands an enemy's attack with the modifier kept. False when play stops: the player must respond, or is dead. */
+function enemyHits(s: GameState, e: Unit, draw: Draw): boolean {
+  const mod = draw.drawn[draw.kept!];
+  const damage = damageTo(s.hero, modified(draw.base, mod), mod);
+  s.incoming = { from: e.id, base: draw.base, mod, damage, shielded: 0, negated: false };
+  // The player is asked when they could negate the attack, or have an item to use against it.
+  if (damage > 0) {
+    const was = s.phase;
+    s.phase = 'defend';
+    if (canNegate(s) || reactions(s).length) return false;
+    s.phase = was;
+  }
+  takeHit(s);
+  if (!alive(s)) return false;
+  endUnitTurn(s, e);
+  return true;
+}
+
 function takeHit(s: GameState) {
   const { from, damage, mod } = s.incoming!;
   s.incoming = null;
-  say(s, `${attackerName(s, from)} hits you for ${damage} (${mod}).`);
+  say(s, `${attackerName(s, from)} hits you for ${damage} (${modLabel(mod)}).`);
   hurtHero(s, damage, mod);
 }
 
@@ -919,22 +976,55 @@ export function modified(base: number, mod: Modifier): number {
   return Math.max(0, mod === 'x2' ? base * 2 : base + Number(mod));
 }
 
-/** Draws a modifier. With disadvantage, draws two and keeps the worse. */
-function resolve(s: GameState, deck: ModifierDeck, base: number, disadvantage: boolean) {
-  const draw = () => {
-    if (!deck.draw.length) {
-      deck.draw = shuffle(s, deck.discard);
-      deck.discard = [];
-    }
-    const mod = deck.draw.pop()!;
-    deck.discard.push(mod);
-    if (mod === 'x2' || mod === 'miss') deck.reshuffle = true;
-    return { mod, amount: modified(base, mod) };
-  };
-  const first = draw();
-  if (!disadvantage) return first;
-  const second = draw();
-  return second.amount < first.amount ? second : first;
+/** How a modifier is written: a miss is the x0 card. */
+export const modLabel = (m: Modifier) => (m === 'miss' ? 'x0' : m);
+
+/** The modifier used, and with advantage or disadvantage both drawn, for the log. */
+const drawText = (d: Draw) => {
+  const used = modLabel(d.drawn[d.kept!]);
+  return d.edge ? `${used}, ${d.edge}: drew ${d.drawn.map(modLabel).join(' and ')}` : used;
+};
+
+/** A ranged attack at an adjacent target has disadvantage. Advantage and disadvantage together cancel out. */
+export function attackEdge(from: Hex, to: Hex, range: number, advantage = false): Edge | null {
+  const disadvantage = range > 1 && distance(from, to) === 1;
+  if (advantage === disadvantage) return null;
+  return advantage ? 'advantage' : 'disadvantage';
+}
+
+/** Which of two drawn modifiers the computer uses: the better with advantage, the worse with disadvantage. Ties keep the first. */
+export function autoKeep(base: number, drawn: Modifier[], edge: Edge | null): number {
+  if (drawn.length < 2) return 0;
+  const [a, b] = drawn.map((m) => modified(base, m));
+  return (edge === 'advantage' ? b > a : b < a) ? 1 : 0;
+}
+
+/**
+ * Draws one modifier, or two with advantage or disadvantage. The player chooses whenever the choice favours them:
+ * their own attack with advantage, or an enemy's attack on them with disadvantage. `kept` is null until they do.
+ * Otherwise the card is the one `autoKeep` picks.
+ */
+function drawModifiers(s: GameState, side: Draw['side'], attacker: string, target: string, base: number, edge: Edge | null): Draw {
+  const deck = side === 'hero' ? s.heroMods : s.enemyMods;
+  const drawn = Array.from({ length: edge ? 2 : 1 }, () => drawOne(s, deck, side));
+  const playerPicks = edge === (side === 'hero' ? 'advantage' : 'disadvantage');
+  const kept = playerPicks ? null : autoKeep(base, drawn, edge);
+  const draw: Draw = { side, attacker, target, base, drawn, kept, edge };
+  s.events.push({ t: 'draw', draw: structuredClone(draw), deck: structuredClone(deck) });
+  return draw;
+}
+
+/** A x2 or x0 shuffles the deck at the end of the round. An empty deck is shuffled at once. */
+function drawOne(s: GameState, deck: ModifierDeck, side: Draw['side']): Modifier {
+  if (!deck.draw.length) {
+    deck.draw = shuffle(s, deck.discard);
+    deck.discard = [];
+    s.events.push({ t: 'shuffle', side, deck: structuredClone(deck) });
+  }
+  const mod = deck.draw.pop()!;
+  deck.discard.push(mod);
+  if (mod === 'x2' || mod === 'miss') deck.reshuffle = true;
+  return mod;
 }
 
 function hurtHero(s: GameState, amount: number, mod?: Modifier) {

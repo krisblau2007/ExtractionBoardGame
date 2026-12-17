@@ -1,5 +1,5 @@
 import { key, type Hex } from '../engine/hex';
-import type { GameEvent, GameState } from '../engine/types';
+import type { Edge, GameEvent, GameState } from '../engine/types';
 import { Board, type Highlight } from './board/Board';
 import { TableCamera } from './camera';
 import { Clock } from './clock';
@@ -8,6 +8,9 @@ import { Stage } from './render/stage';
 import { TAG_HEIGHT, toWorld } from './world';
 
 export type { Highlight };
+
+/** How long play pauses on events shown in the interface, in milliseconds. A draw waits for its cards to flip. */
+const PANEL_PAUSE = { order: 400, turn: 400, draw: 950, shuffle: 600 };
 
 /**
  * The game table in 3D: the board (the map) and the pieces (the miniatures), seen from a fixed angled camera.
@@ -73,6 +76,12 @@ export class Tabletop {
     this.board.highlight(hexes);
   }
 
+  /** Labels units over their health bars, such as the targets an attack would hit with disadvantage. */
+  markEdges(edges: Map<string, Edge>) {
+    if (!this.alive) return;
+    this.pieces.markEdges(edges);
+  }
+
   /** Draws a state immediately. */
   show(s: GameState) {
     if (!this.alive) return;
@@ -85,13 +94,16 @@ export class Tabletop {
     this.board.placeLoot(new Set(standing.map((u) => key(u.at))));
   }
 
-  /** Animates from the state on screen to `next`, reporting turn order changes as they come up. */
-  async play(events: GameEvent[], next: GameState, onTurn: (e: GameEvent) => void) {
+  /**
+   * Animates from the state on screen to `next`. Turn order, modifier draws and shuffles are not drawn on the table:
+   * they go to `onPanel` as they come up, for the interface to show, with a pause to see them.
+   */
+  async play(events: GameEvent[], next: GameState, onPanel: (e: GameEvent) => void) {
     for (const e of events) {
       if (!this.alive) return;
-      if (e.t === 'order' || e.t === 'turn') {
-        onTurn(e);
-        await this.clock.wait(400);
+      if (e.t === 'order' || e.t === 'turn' || e.t === 'draw' || e.t === 'shuffle') {
+        onPanel(e);
+        await this.clock.wait(PANEL_PAUSE[e.t]);
       } else if (e.t === 'reveal') {
         // A room opening changes both the map and who is on it.
         this.show(next);

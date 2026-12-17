@@ -126,10 +126,66 @@ header button { align-self: center; padding: 4px 12px; }
 .result dt { color: var(--dim); }
 .result dd { margin: 0; font-weight: 600; }
 
+/* Modifier draw, at the bottom of the side panel. Its height is reserved, so the log above scrolls instead of pushing it. */
+.mods { flex: none; height: 250px; display: flex; flex-direction: column; gap: 6px; padding-top: 12px; border-top: 2px solid var(--rivet); }
+.mods h2 { margin: 0; }
+.mods .empty { color: var(--dim); font-size: 13px; }
+.mods .draw { display: flex; flex-direction: column; gap: 6px; }
+.mods .who { font-weight: 600; }
+.mods .who span { color: var(--dim); font-weight: 400; }
+.mods .row { display: flex; align-items: center; gap: 6px; }
+.mods .base, .mods .total { min-width: 46px; display: flex; flex-direction: column; align-items: center; }
+.mods .base b, .mods .total b { font: bold 28px Georgia, serif; line-height: 1.1; }
+.mods .base span, .mods .total span { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.05em; }
+.mods .total { animation: total-in 0.3s ease-out both; animation-delay: var(--delay); }
+.mods .total b { color: var(--gold); }
+.mods .cards { flex: 1; display: flex; justify-content: center; gap: 6px; }
+.mods .edge { font-size: 13px; }
+.mods .edge.disadvantage { color: #f5a48e; }
+.mods .edge.advantage { color: #9be8a8; }
+@keyframes total-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+.mod-card { position: relative; width: 52px; height: 72px; padding: 0; border: 0; background: none; font: inherit; color: inherit; perspective: 500px; }
+.mod-card .face, .mod-card .back { position: absolute; inset: 0; border-radius: 6px; backface-visibility: hidden; animation: 0.5s ease-out both; animation-delay: var(--delay); }
+.mod-card .back { background: repeating-linear-gradient(45deg, #2c4046 0 6px, #213238 6px 12px); border: 2px solid var(--rivet); animation-name: flip-back; }
+.mod-card .face { display: flex; flex-direction: column; align-items: center; justify-content: center; background: var(--bone); color: var(--bone-ink); border: 3px solid #8a7f68; animation-name: flip-face; }
+.mod-card .face b { font: bold 24px Georgia, serif; }
+.mod-card .face small { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; }
+.mod-card.plus .face { border-color: #4f9a5e; } .mod-card.plus .face b { color: #2f7d3c; }
+.mod-card.minus .face { border-color: #c2553a; } .mod-card.minus .face b { color: #a53a23; }
+.mod-card.crit .face { background: var(--gold); border-color: #fff3c4; }
+.mod-card.miss .face { background: #3a1a14; color: #ff9a7a; border-color: #a53a23; }
+.mod-card.dropped { animation: dropped 0.3s ease-out 0.9s both; }
+.mod-card.kept .face { box-shadow: 0 0 0 2px var(--gold); }
+button.mod-card { cursor: pointer; }
+button.mod-card:hover .face, button.mod-card:focus-visible .face { box-shadow: 0 0 0 3px var(--gold); }
+@keyframes flip-face { from { transform: rotateY(180deg); } to { transform: rotateY(0); } }
+@keyframes flip-back { from { transform: rotateY(0); } to { transform: rotateY(-180deg); } }
+@keyframes dropped { to { opacity: 0.35; transform: scale(0.9); } }
+
+.mods .decks { margin-top: auto; display: flex; gap: 10px; }
+.mods .deck { flex: 1; display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 1.25; }
+.mods .deck > div { display: flex; flex-direction: column; }
+.mods .deck span { color: var(--dim); }
+.mods p.due { min-height: 16px; font-size: 12px; color: var(--gold); }
+.mods .pile.due { border-color: var(--gold); }
+.mods .pile { flex: none; width: 30px; height: 40px; display: grid; place-items: center; border-radius: 4px; border: 2px solid var(--rivet); background: repeating-linear-gradient(45deg, #2c4046 0 5px, #213238 5px 10px); }
+.mods .pile b { font: bold 14px Georgia, serif; -webkit-text-stroke: 3px var(--iron); paint-order: stroke; }
+.mods .pile.shuffled { animation: shuffle 0.6s ease-in-out; }
+@keyframes shuffle { 25% { transform: rotate(-12deg) translateX(-3px); } 50% { transform: rotate(10deg) translateX(3px); } 75% { transform: rotate(-6deg); } }
+
+/* Over a unit's health bar while aiming: an attack on it would have advantage or disadvantage. */
+.unit-tag .edge { font: bold 12px 'Segoe UI', sans-serif; padding: 1px 7px; border-radius: 9px; white-space: nowrap; }
+.unit-tag .edge:empty { display: none; }
+.unit-tag .edge.disadvantage { background: #4a1a12; color: #ffb39e; border: 1px solid #e0653a; }
+.unit-tag .edge.advantage { background: #173d24; color: #a6f0b5; border: 1px solid #4f9a5e; }
+
+
 @media (max-width: 760px) {
   .game { grid-template: auto minmax(200px, 1fr) auto auto / minmax(0, 1fr); }
   aside { border: 0; padding: 8px 12px; }
   .log { display: none; }
+  .mods { height: auto; border: 0; padding-top: 0; }
   header { gap: 12px; padding: 8px 12px; flex-wrap: wrap; }
   h1 { flex-basis: 100%; font-size: 17px; }
   .bar { flex-wrap: wrap; }

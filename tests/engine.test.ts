@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { canSee, heroReach, inReach } from '../src/engine/board';
 import { CARDS, FLOORS, FREE_MOVE, HERO, MODIFIERS, REWARDS } from '../src/engine/data';
-import { abilityState, apply, attackHalf, reactions, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
+import { abilityState, apply, attackEdge, attackHalf, autoKeep, reactions, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
 import { carryGrids, create, inGrid, newProfile, packForRun, type Slot } from '../src/engine/stash';
 import { distance, key, neighbors, parseKey, round, same, type Hex } from '../src/engine/hex';
-import type { Action, GameState, ObjectKind, Unit } from '../src/engine/types';
+import type { Action, GameEvent, GameState, Modifier, ObjectKind, Unit } from '../src/engine/types';
 import { playRun } from './bot';
 import { priceOf } from '../src/engine/loot';
 
@@ -693,5 +693,117 @@ describe('ending a move early', () => {
     s = apply(s, { type: 'stopMoving' });
     expect([s.moving, s.usedMove, s.usedAttack]).toEqual([null, true, false]);
     expect(() => apply(s, { type: 'move', basic: false, to: { q: 2, r: 0 } })).toThrow('already moved');
+  });
+});
+
+describe('modifier deck', () => {
+  /** The events of one kind from an action. */
+  const of = <T extends GameEvent['t']>(s: GameState, t: T) => s.events.filter((e): e is Extract<GameEvent, { t: T }> => e.t === t);
+  /** Cards are drawn from the end of the pile, so the last one listed comes first. */
+  const stack = (...mods: Modifier[]) => [...Array<Modifier>(10).fill('0'), ...mods];
+
+  it('shows the draw between the attack and the hit', () => {
+    const s = run(arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; }), { type: 'playCard', card: 'rivet-lance' });
+    s.heroMods.draw = stack('+1');
+    const t = apply(s, { type: 'attack', basic: false, target: 'husk@1,0' });
+    expect(t.events.map((e) => e.t)).toEqual(['attack', 'draw', 'hit']);
+    const [d] = of(t, 'draw');
+    expect([d.draw.base, d.draw.drawn, d.draw.kept, d.draw.edge, d.deck.discard]).toEqual([3, ['+1'], 0, null, ['+1']]);
+    expect(t.enemies[0].hp).toBe(50 - 4);
+  });
+
+  it('gives the hero disadvantage with a ranged attack on an adjacent enemy, keeping the worse card', () => {
+    const s = run(arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; }), { type: 'playCard', card: 'arc-crossbow' });
+    s.heroMods.draw = stack('+2', '-1');
+    const t = apply(s, { type: 'attack', basic: false, target: 'husk@1,0' });
+    const [d] = of(t, 'draw');
+    expect([d.draw.drawn, d.draw.kept, d.draw.edge, t.phase]).toEqual([['-1', '+2'], 0, 'disadvantage', 'act']);
+    expect(t.enemies[0].hp).toBe(50 - 1);
+    expect(t.log.at(-1)).toBe('You hit Rust Husk for 1 (-1, disadvantage: drew -1 and +2).');
+  });
+
+  it('draws one card for a ranged attack on an enemy further away', () => {
+    const s = run(arena((a) => { a.enemies = [foe('husk', { q: 3, r: 0 })]; }), { type: 'playCard', card: 'arc-crossbow' });
+    s.heroMods.draw = stack('+2', '-1');
+    const [d] = of(apply(s, { type: 'attack', basic: false, target: 'husk@3,0' }), 'draw');
+    expect([d.draw.drawn, d.draw.edge]).toEqual([['-1'], null]);
+  });
+
+  it('lets the player choose the card for an enemy attacking them with disadvantage, either one', () => {
+    const s = arena((a) => {
+      a.enemies = [foe('arbalist', { q: 1, r: 0 })]; rig(a, HUSK.shamble); rigMods(a); a.enemyMods.draw = stack('+2', '-1');
+      // Walled in, so it cannot step back out of melee before shooting.
+      for (const [k, tile] of Object.entries(a.tiles)) if (k !== '0,0' && k !== '1,0') tile.kind = 'obstacle';
+    });
+    const t = apply(run(s, { type: 'playCard', card: 'rivet-lance' }), { type: 'endTurn' });
+    const [d] = of(t, 'draw');
+    expect([t.phase, d.draw.side, d.draw.drawn, d.draw.kept, d.draw.edge, t.incoming, t.hero.hp]).toEqual(['pick', 'enemy', ['-1', '+2'], null, 'disadvantage', null, HERO.hp]);
+    expect(() => apply(t, { type: 'defend', lose: [] })).toThrow();
+    // The worse card for the arbalist: Attack 2 - 1, then the hit can be negated as usual.
+    const worse = apply(t, { type: 'pickModifier', index: 0 });
+    expect([worse.phase, worse.incoming?.damage, of(worse, 'draw')[0].draw.kept]).toEqual(['defend', 1, 0]);
+    // The better card for it is allowed too. Taking the hit ends the round.
+    const better = run(t, { type: 'pickModifier', index: 1 });
+    expect([better.phase, better.hero.hp, better.round]).toEqual(['choose', HERO.hp - 4, 2]);
+  });
+
+  it('lets the hero choose either card with advantage, even the lower one', () => {
+    const card = CARDS['rivet-lance'];
+    const was = card.attack!;
+    card.attack = { ...was, advantage: true };
+    try {
+      const s = run(arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; }), { type: 'playCard', card: 'rivet-lance' });
+      s.heroMods.draw = stack('-1', '+2');
+      const t = apply(s, { type: 'attack', basic: false, target: 'husk@1,0' });
+      expect([t.phase, t.picking?.draw.drawn, t.picking?.draw.kept, t.enemies[0].hp]).toEqual(['pick', ['+2', '-1'], null, 50]);
+      expect(() => apply(t, { type: 'endTurn' })).toThrow();
+      expect(() => apply(t, { type: 'pickModifier', index: 2 })).toThrow();
+      const u = apply(t, { type: 'pickModifier', index: 1 });
+      expect([u.phase, u.picking, u.enemies[0].hp, of(u, 'draw')[0].draw.kept]).toEqual(['act', null, 50 - 2, 1]);
+    } finally {
+      card.attack = was;
+    }
+  });
+
+  it('cancels advantage and disadvantage out, and lets the computer keep the better or worse card', () => {
+    const at = { q: 0, r: 0 }, next = { q: 1, r: 0 }, far = { q: 3, r: 0 };
+    expect([attackEdge(at, next, 3), attackEdge(at, next, 3, true), attackEdge(at, far, 3, true), attackEdge(at, next, 1)]).toEqual(['disadvantage', null, 'advantage', null]);
+    expect([autoKeep(2, ['x2', '+1'], 'advantage'), autoKeep(2, ['x2', '+1'], 'disadvantage'), autoKeep(2, ['+1', '+1'], 'disadvantage')]).toEqual([0, 1, 0]);
+  });
+
+  for (const mod of ['x2', 'miss'] as const) {
+    it(`shuffles the hero's deck at the end of the round after a ${mod === 'miss' ? 'x0' : mod}, not before`, () => {
+      const s = run(arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; }), { type: 'playCard', card: 'rivet-lance' });
+      s.heroMods.draw = stack(mod);
+      const t = apply(s, { type: 'attack', basic: false, target: 'husk@1,0' });
+      expect([t.heroMods.reshuffle, t.heroMods.draw.length, t.heroMods.discard]).toEqual([true, 10, [mod]]);
+      expect(of(t, 'shuffle')).toEqual([]);
+      // run takes the husk's hit, so the round can end.
+      const u = run(t, { type: 'endTurn' });
+      expect([u.heroMods.reshuffle, u.heroMods.draw.length, u.heroMods.discard, of(u, 'shuffle').map((e) => e.side)]).toEqual([false, 11, [], ['hero']]);
+      expect(u.log).toContain('Your modifier deck is shuffled, since a x2 or x0 was drawn.');
+    });
+  }
+
+  it('does not shuffle after other cards', () => {
+    const s = run(arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; }), { type: 'playCard', card: 'rivet-lance' });
+    s.heroMods.draw = stack('+2');
+    const u = run(s, { type: 'attack', basic: false, target: 'husk@1,0' }, { type: 'endTurn' });
+    expect([u.heroMods.reshuffle, u.heroMods.draw.length, u.heroMods.discard]).toEqual([false, 10, ['+2']]);
+  });
+
+  it("shuffles the enemies' deck at the end of the round after an enemy draws a x2", () => {
+    const s = arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.shamble); rigMods(a); a.enemyMods.draw = stack('x2'); });
+    const t = run(s, { type: 'playCard', card: 'rivet-lance' }, { type: 'endTurn' });
+    expect([t.round, t.enemyMods.reshuffle, t.enemyMods.draw.length, t.enemyMods.discard]).toEqual([2, false, 11, []]);
+  });
+
+  it('shuffles the discards back in at once when the deck runs out', () => {
+    const s = run(arena((a) => { a.enemies = [foe('husk', { q: 1, r: 0 })]; }), { type: 'playCard', card: 'rivet-lance' });
+    s.heroMods.draw = [];
+    s.heroMods.discard = Array(5).fill('+1');
+    const t = apply(s, { type: 'attack', basic: false, target: 'husk@1,0' });
+    expect(t.events.map((e) => e.t)).toEqual(['attack', 'shuffle', 'draw', 'hit']);
+    expect([t.heroMods.draw.length, t.heroMods.discard]).toEqual([4, ['+1']]);
   });
 });

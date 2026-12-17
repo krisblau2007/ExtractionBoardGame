@@ -1,10 +1,10 @@
 import * as THREE from 'three';
-import type { GameEvent, GameState } from '../../engine/types';
+import type { Edge, GameEvent, GameState } from '../../engine/types';
 import type { Clock } from '../clock';
 import { toWorld } from '../world';
 import { flinch, strike, topple, walk } from './animations';
 import { disposeFigure, dressHero, face, makeFigure, stand, type Figure } from './miniatures';
-import { drawEffects, Overlay, setHp, type Tag, type ToScreen } from './overlay';
+import { drawEffects, markEdge, Overlay, setHp, type Tag, type ToScreen } from './overlay';
 
 /** The events about one unit: these are what the pieces animate. */
 export type UnitEvent = Extract<GameEvent, { id: string }>;
@@ -88,6 +88,10 @@ export class Pieces {
         await topple(this.clock, f);
         break;
     }
+  }
+
+  markEdges(edges: Map<string, Edge>) {
+    for (const [id, p] of this.pieces) markEdge(p.tag, edges.get(id) ?? null);
   }
 
   /** Keeps health bars and damage numbers over their miniatures. Called every frame. */
