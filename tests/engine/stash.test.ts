@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { CARDS, HERO } from '../src/engine/data';
-import { newRun } from '../src/engine/game';
+import { CARDS, HERO } from '../../src/engine/data';
+import { newRun } from '../../src/engine/game';
 import {
   addTestItems, applySleeve, DEBUG, bagGrid, CLASS_CARD_LIMIT, deck, findSpace, footprint, GEAR, inBox, inGrid, inSlot, move,
   closeSell, itemValue, newProfile, openSell, packForRun, removeSleeve, repair, sell, SELL_GRID, sellTotal, shopPrice, toggleClassCard,
-  vendorValue, whyNot, whyNotSell, cardLevel, deckboxSlots, gainLevel, slotTiers, whyNotChoose, type Profile, type Thing, type Where,
-} from '../src/engine/stash';
+  vendorValue, whyNot, carryGrids, create, returnFromRun, stow, thing, whyNotSell, cardLevel, deckboxSlots, gainLevel, slotTiers, whyNotChoose, type Profile, type Thing, type Where,
+} from '../../src/engine/stash';
 
 const find = (p: Profile, gear: string) => p.things.find((t) => t.gear === gear)!;
 /** A new character plus these items. */
@@ -481,5 +481,68 @@ describe('class items', () => {
     } finally {
       delete GEAR['test-gun'];
     }
+  });
+});
+
+describe('returning from a run', () => {
+  /** A stash holding a sword, and a hero carrying a satchel with a ring and coins, a sleeved card and an upgraded deckbox. */
+  function setup() {
+    const home = newProfile();
+    create(home, 'shortsword', at('stash', 0, 0));
+    const starter = inSlot(home, 'deckbox')!;
+    starter.at = at('stash', 3, 0);
+    const box = create(home, 'reinforced-deckbox', { slot: 'deckbox' });
+    const bag = create(home, 'satchel', { slot: 'backpack' });
+    create(home, 'copper-ring', at(bagGrid(bag), 0, 0));
+    create(home, 'card', { box: box.uid }, { card: 'siphon-blade', sleeved: true });
+    create(home, 'card', { box: box.uid }, { card: 'cinder-volley' });
+    const kit = packForRun(home);
+    create(kit, 'coins', at('pocket-0', 0, 0), { count: 40 });
+    kit.grids = { 'loot:x': { w: 3, h: 3 } };
+    create(kit, 'lantern', at('loot:x', 0, 0));
+    return { home, kit };
+  }
+  const names = (p: Profile) => p.things.map((t) => t.card ?? t.gear).sort();
+
+  it('takes only carried things into the dungeon', () => {
+    const { kit } = setup();
+    expect(names(kit)).not.toContain('shortsword');
+    expect(names(kit)).not.toContain('starter-deckbox');
+    expect(kit.run).toBe(true);
+  });
+
+  it('keeps everything carried after extracting, where it was, but not what was left in containers', () => {
+    const { home, kit } = setup();
+    const { profile } = returnFromRun(home, kit, true);
+    expect(names(profile)).toEqual(['card', 'cinder-volley', 'coins', 'copper-ring', 'reinforced-deckbox', 'satchel', 'shortsword', 'siphon-blade', 'starter-deckbox'].filter((n) => n !== 'card').sort());
+    expect(inSlot(profile, 'deckbox')!.gear).toBe('reinforced-deckbox');
+    expect(profile.run).toBeUndefined();
+  });
+
+  it('after failing, keeps the stash, the starting deckbox and sleeved cards only', () => {
+    const { home, kit } = setup();
+    const { profile, lost } = returnFromRun(home, kit, false);
+    expect(names(profile)).toEqual(['shortsword', 'siphon-blade', 'starter-deckbox']);
+    const starter = inSlot(profile, 'deckbox')!;
+    expect(starter.gear).toBe('starter-deckbox');
+    expect(inBox(profile, starter.uid).map((t) => t.card)).toEqual(['siphon-blade']);
+    expect(lost.sort()).toEqual(['40 coins', 'Cinder Volley', 'Copper Ring', 'Reinforced Deckbox', 'Satchel']);
+  });
+
+  it('puts sleeved cards in the stash when the starting deckbox is full', () => {
+    const { home, kit } = setup();
+    home.chosen = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
+    const { profile, stashed } = returnFromRun(home, kit, false);
+    expect(profile.things.find((t) => t.card === 'siphon-blade')!.at).toMatchObject({ grid: 'stash' });
+    expect(stashed).toEqual(['Siphon Blade']);
+  });
+
+  it('moves items between the stash and the backpack with Ctrl+click', () => {
+    const { home } = setup();
+    const sword = home.things.find((t) => t.gear === 'shortsword')!;
+    const out = stow(home, sword.uid, carryGrids(home));
+    expect(thing(out, sword.uid)!.at).toMatchObject({ grid: expect.stringMatching(/^bag:/) });
+    expect(thing(stow(out, sword.uid, ['stash']), sword.uid)!.at).toMatchObject({ grid: 'stash' });
+    expect(() => move(out, sword.uid, at('pocket-0', 0, 0))).toThrow('fit');
   });
 });

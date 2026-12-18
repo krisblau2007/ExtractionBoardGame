@@ -1,4 +1,5 @@
-import { boosted, itemBonus } from '../engine/game';
+import { boosted } from '../engine/hero';
+import { itemBonus } from '../engine/items';
 import type { AttackHalf, Card, GameState, MoveHalf } from '../engine/types';
 
 interface Half { on: boolean; disabled: boolean; pick: () => void }

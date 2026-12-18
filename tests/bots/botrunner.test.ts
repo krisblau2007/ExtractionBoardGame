@@ -1,18 +1,57 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { CARDS } from '../src/engine/data';
-import { newRun } from '../src/engine/game';
-import { rarityOf } from '../src/engine/loot';
-import { GEAR, itemValue, vendorValue, type Thing } from '../src/engine/stash';
-import type { GameState } from '../src/engine/types';
-import { playRun } from './bot';
+import { inReach } from '../../src/engine/board';
+import { CARDS, HERO } from '../../src/engine/data';
+import { apply, newRun } from '../../src/engine/game';
+import { key, same } from '../../src/engine/hex';
+import { rarityOf } from '../../src/engine/loot';
+import { GEAR, itemValue, vendorValue, type Thing } from '../../src/engine/stash';
+import type { GameState } from '../../src/engine/types';
+import { playRun } from './botrunner';
 import { poolTable } from './poolstats';
 
 /**
+ * Whole games played by the bots, start to finish.
  * The loot bot grabs everything it can before leaving. `npm run loot-report` plays many runs with it and
  * writes reports/loot-report.md: what it carried at the end of each run, extracted or not, to tune loot by.
  * Normal test runs only play a few, to check it still works.
  */
+
+describe('the exit bot', () => {
+  it('replays identically from the same seed', () => {
+    const { s, actions } = playRun(newRun(42));
+    expect(actions.reduce(apply, newRun(42))).toEqual(s);
+  });
+
+  it('stays consistent over 300 bot runs', () => {
+    const tally: Record<string, number> = {};
+    let rounds = 0, hp = 0, floor2 = 0, hp2 = 0, cards2 = 0;
+    for (let seed = 1; seed <= 300; seed++) {
+      let floor = 0;
+      const { s } = playRun(newRun(seed), (st) => {
+        if (st.floor !== floor) { floor = st.floor; hp2 += st.hero.hp; cards2 += st.hand.length + st.discard.length; }
+        const cards = [...st.hand, ...st.discard, ...st.lost, ...(st.active ? [st.active] : [])];
+        expect(new Set(cards).size).toBe(cards.length);
+        expect(cards).toEqual(expect.arrayContaining(HERO.deck));
+        const spots = [st.hero, ...st.enemies].map((u) => key(u.at));
+        expect(new Set(spots).size).toBe(spots.length);
+        for (const u of st.enemies) {
+          expect(['obstacle', 'object']).not.toContain(st.tiles[key(u.at)].kind);
+          expect(same(u.at, st.hero.at)).toBe(false);
+          expect(inReach(st, u.at, u.at, 0)).toBe(true);
+        }
+      });
+      const k = s.failReason ?? 'Extracted';
+      tally[k] = (tally[k] ?? 0) + 1;
+      rounds += s.round; hp += s.hero.hp;
+      if (s.floor === 1) floor2++;
+    }
+    console.log(tally, 'average rounds', rounds / 300, 'hp', hp / 300, 'reached floor 2', floor2, 'with hp', hp2 / floor2, 'cards', cards2 / floor2);
+    // The bot extracts in about 86% of runs. Kris plays better, so a drop here means the bot or the game broke.
+    expect(tally.Extracted).toBeGreaterThan(240);
+  }, 120_000);
+});
+
 
 /** What the hero holds at the end: everything carried, apart from the starting deckbox and open containers. */
 const haul = (s: GameState) => s.inv.things.filter((t) => !GEAR[t.gear].starter && !('grid' in t.at && t.at.grid.startsWith('loot:')));

@@ -315,6 +315,40 @@ Cloudflare (hosting).
 The rules engine stays separate from the graphics, uses seeded randomness, and
 loads cards, enemies and maps from data files.
 
+### Data, accounts and saving (18 December 2026)
+The plan for where each kind of data lives. Update it as the game is built.
+- **Game content** (cards, gear, enemies, floors, loot pools, rules) stays in data
+  files in git, not in a database. They change when the game changes, not while
+  people play, and git keeps a history of every balance change.
+- **3D models** will be model files (glTF/GLB) when real models replace the
+  placeholders. When hosted, they go in file storage (Cloudflare R2), not a database.
+  Until then the placeholder miniatures are described as data, one entry per model,
+  rather than built inline in code.
+- **Player data** (accounts, characters, stash, statistics, saves during a run) is
+  where a database is needed. No database yet: the game is not being opened to
+  other players soon.
+- **The server is the source of truth.** Once there are accounts, the server rules
+  on a run (rolls loot, applies the loss on a failed run), so players cannot edit
+  their gear. The browser only shows the game and sends the player's choices.
+- **Accounts use a real login,** not anonymous links or codes.
+- **Statistics** serve two audiences: the player, and development (balance tuning).
+  A first list: runs, deaths, loot value, items found, damage taken and dealt,
+  experience gained, and the quality of loot brought in compared with loot obtained.
+  More will be added. Which ones the player sees is still to decide.
+- **Planned order:**
+  1. Keep saving in the browser while the game is single player and local.
+  2. Before hosting, put saving behind one small save interface, so moving to a
+     server only changes one file.
+  3. When hosting: accounts with a real login, and a database (Cloudflare D1) for
+     accounts, characters, stash and statistics.
+  4. With it, saving during a run moves to the server (Cloudflare Durable Objects,
+     which would also suit co-op later).
+
+### Data editor (18 December 2026)
+- A page for editing the game's data files (cards, items, enemies, loot pools, floors, rules) with forms,
+  instead of by hand in JSON.
+- It must never be served publicly when the game is deployed.
+
 ### Board in 3D (17 December 2026)
 - The board is 3D: a tabletop with hex tiles and miniatures, seen from a fixed angled
   camera. Part of the appeal is seeing the characters, so they should look good up
@@ -424,6 +458,56 @@ scavenger-knight with a salvage pack, the Rust Husk a hunched rusted lump, the
 Arbalist a hooded crossbow figure. They hop from hex to hex, lunge to attack, flash red
 when hit and topple when they die. Health bars, effect icons and damage numbers are
 HTML over the board, so they stay sharp.
+Each placeholder miniature is described as data in
+[pieces/models/](../src/tabletop/pieces/models/), one file per model: its paints, its
+shapes, and which paints show each equipment slot. miniatures.ts builds a figure from
+it. A new enemy needs a model file and an entry in models/index.ts. Without one it is
+a gray capsule.
+
+**Data editor (first version):** http://localhost:5173/editor while `npm run dev` runs
+([editor/](../editor/), kept apart from the game in its own top-level folder). Each file has a form built from its data, so new fields work
+without changing the editor. Fields that name something in another file (a card, a loot pool,
+a rarity) are dropdowns, and each group suggests the fields it can have. It can add, copy,
+delete and reorder entries, rename loot pools, add and delete floors (with a hex preview of the
+map), and edit any entry as raw JSON. Every change is checked at once
+([checks.ts](../src/engine/checks.ts), the same checks the tests run), each problem links to
+what it is about, and Save (or Ctrl+S) writes nothing while there are problems. Saving writes
+all changed files together, in the hand-written layout ([format.ts](../editor/format.ts)).
+How it stays private:
+- Its page (editor/index.html) is not part of the build: the build only includes the game's index.html.
+- Its save and load requests come from a Vite plugin
+  ([editor/server.ts](../editor/server.ts)) that only exists in the dev server.
+- Even then it only answers this computer and the editor page itself, never another website.
+- The server checks the data again before writing, and only writes `.json` files in
+  `src/data` (and only deletes floor files).
+Everything the editor needs is in editor/, its tests in tests/editor/. The game never imports
+from it. The one part they share is checks.ts in the engine, since the game's own tests run
+the same checks.
+Floors are now loaded from every `floor<number>.json` in `src/data`, in number order, so a
+floor added in the editor is played without changing code.
+
+**Where the code is (18 December 2026):** the rules engine
+([src/engine/](../src/engine/)) is split by part of the game, following the usual
+practice for turn-based rules engines: game.ts holds the flow (starting a run, the
+list of actions, the turn order, the end of a round, floors, undo), and the rules
+for each part are beside it:
+- hero.ts: the hero's turn (the card's halves, attacking, moving, doors, traps)
+- enemies.ts: enemy actions, reach, movement and death
+- combat.ts: modifier draws, damage, negating attacks and defending
+- effects.ts: buffs and debuffs
+- rests.ts: short and long rests
+- items.ts: item abilities and boosts
+- inventory.ts: coins, loot containers, moving items and sleeves during a run
+- rewards.ts: prep room rewards (chest, shop, shrine, mender), where new kinds go
+- shared.ts: the log, failing the run, and the check that an action is allowed
+- checks.ts: the checks on the data files, used by the tests and the data editor
+
+Tests mirror the code: the tests for a file are in a file of the same name ending in
+`.test.ts`, in the same folders under [tests/](../tests/) (so `src/engine/hero.ts` is
+tested in `tests/engine/hero.test.ts`). Setup shared by the engine tests is in
+`tests/helpers.ts`. The bots are in `tests/bots/`: `botrunner.ts` plays a whole run
+with a bot, `exitbot.ts` and `lootbot.ts` are the two bots, and `botrunner.test.ts`
+plays the 300 exit bot runs and the loot report.
 
 **Levels (first part):** the character has a level, saved with the stash. Each
 level unlocks its class cards, and the deckbox takes them by the tiered slots above.
@@ -532,7 +616,7 @@ Kris has not ruled on these, so they can change.
 ### Choices made while building rests
 Kris has not ruled on these, so they can change.
 - Exposed is the only debuff so far, so it is all a cleanse removes. New effects
-  join the list of debuffs (`DEBUFFS` in game.ts) to be cleansed.
+  join the list of debuffs (`DEBUFFS` in effects.ts) to be cleansed.
 - The long rest also refreshes spent items on the rest turn, after the heal, as it
   did before.
 - While resting, discards can still be spent to negate attacks, since no card is set

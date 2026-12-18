@@ -1,11 +1,8 @@
 {
   "name": "The Flooded Vault",
   "prepRoom": true,
-  "legend": {
-    "S": "start", "E": "extraction", "D": "door", "#": "obstacle", "~": "difficult",
-    "^": "trap", "$": "chest", ".": "floor", " ": "wall", "h": "husk", "a": "arbalist",
-    "R": "reward", "M": "mender"
-  },
+  "legend": { "S": "start", "E": "extraction", "D": "door", "#": "obstacle", "~": "difficult", "^": "trap", "$": "chest", ".": "floor", " ": "wall",
+    "h": "husk", "a": "arbalist", "R": "reward", "M": "mender" },
   "rows": [
     "      ......$.",
     ".R... ..#.a...",

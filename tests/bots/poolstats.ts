@@ -1,5 +1,5 @@
-import { LOOT, rarityOf, rollPool, type Drop } from '../src/engine/loot';
-import { GEAR, itemValue } from '../src/engine/stash';
+import { LOOT, rarityOf, rollPool, type Drop } from '../../src/engine/loot';
+import { GEAR, itemValue } from '../../src/engine/stash';
 
 /** What one loot pool gives, averaged over many rolls. */
 export interface PoolStats {

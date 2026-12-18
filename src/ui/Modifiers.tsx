@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react';
-import { modified, modLabel } from '../engine/game';
+import { modified, modLabel } from '../engine/combat';
 import type { Draw, Modifier, ModifierDeck } from '../engine/types';
 
 /** The last draw shown, with the names of who attacked whom. `n` changes for each new draw, so its cards flip in. */

@@ -1,6 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { CARDS } from '../engine/data';
-import { apply, canOpen, lootGrid, whyNotItem, whyNotSleeveNow } from '../engine/game';
+import { apply } from '../engine/game';
+import { canOpen, lootGrid, whyNotItem, whyNotSleeveNow } from '../engine/inventory';
 import { capacity, deck, DEBUG, GEAR, gridSize, inBox, inSlot, thing } from '../engine/stash';
 import type { Action, GameState } from '../engine/types';
 import { CardFace } from './CardFace';

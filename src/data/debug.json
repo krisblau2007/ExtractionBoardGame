@@ -1,9 +1,8 @@
 {
   "enabled": true,
   "testItems": [
-    "satchel", "rucksack", "reinforced-deckbox", "leather-belt", "honed-edge", "buckler", "plated-vest", "bastion-plate",
-    "iron-cap", "treads", "servo-greaves", "field-kit", "bone-ring", "cog-amulet",
-    "bandage", "field-medkit", "tinkers-oil", "brass-cog", "sleeve", "sleeve"
+    "satchel", "rucksack", "reinforced-deckbox", "leather-belt", "honed-edge", "buckler", "plated-vest", "bastion-plate", "iron-cap", "treads",
+    "servo-greaves", "field-kit", "bone-ring", "cog-amulet", "bandage", "field-medkit", "tinkers-oil", "brass-cog", "sleeve", "sleeve"
   ],
   "testCards": ["cinder-volley", "siphon-blade", "stalwart-stance", "reckless-charge"],
   "testCoins": 150

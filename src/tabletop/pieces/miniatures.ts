@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { GEAR, inSlot, type Profile, type Rarity, type Slot } from '../../engine/stash';
 import { COLORS, RARE_TINT } from '../render/palette';
 import { add, MINI_SCALE } from '../world';
+import { modelFor, type Shape } from './models';
 
 /** Equipment slots shown on the hero miniature. Rings have no part of their own yet. */
 const SHOWN_SLOTS: Slot[] = ['helmet', 'body', 'boots', 'hand-1', 'hand-2', 'amulet'];
@@ -26,67 +27,50 @@ function makeMat(mats: THREE.MeshStandardMaterial[], color: number, extra: THREE
   return m;
 }
 
-/** Builds the miniature for a kind of unit. These are placeholder looks, made of simple shapes. */
+/** The Three.js geometry for one of a model's shapes. */
+function geometry(shape: Shape): THREE.BufferGeometry {
+  if ('box' in shape) return new THREE.BoxGeometry(...shape.box);
+  if ('sphere' in shape) return new THREE.SphereGeometry(...shape.sphere);
+  if ('cylinder' in shape) return new THREE.CylinderGeometry(...shape.cylinder);
+  if ('cone' in shape) return new THREE.ConeGeometry(...shape.cone);
+  if ('torus' in shape) return new THREE.TorusGeometry(...shape.torus);
+  if ('capsule' in shape) return new THREE.CapsuleGeometry(...shape.capsule);
+  if ('octahedron' in shape) return new THREE.OctahedronGeometry(shape.octahedron);
+  return new THREE.DodecahedronGeometry(shape.dodecahedron);
+}
+
+/** Builds the miniature for a kind of unit, from its model in models/. */
 export function makeFigure(type: string): Figure {
+  const model = modelFor(type);
   const root = new THREE.Group();
   const body = new THREE.Group();
   body.scale.setScalar(MINI_SCALE);
   root.add(body);
   const mats: THREE.MeshStandardMaterial[] = [];
-  const slots: Figure['slots'] = {};
-  const M = (c: number, x?: THREE.MeshStandardMaterialParameters) => makeMat(mats, c, x);
 
   // The base every miniature stands on, with a rim in its side's color.
-  const team = type === 'hero' ? COLORS.move : COLORS.trap;
-  add(body, new THREE.CylinderGeometry(0.4, 0.43, 0.08, 28), M(0x1c2326), 0, 0.04, 0);
-  add(body, new THREE.TorusGeometry(0.415, 0.028, 6, 32), M(team, { emissive: team, emissiveIntensity: 0.35 }), 0, 0.07, 0).rotation.x = Math.PI / 2;
+  const team = model.team === 'hero' ? COLORS.move : COLORS.trap;
+  add(body, new THREE.CylinderGeometry(0.4, 0.43, 0.08, 28), makeMat(mats, 0x1c2326), 0, 0.04, 0);
+  add(body, new THREE.TorusGeometry(0.415, 0.028, 6, 32), makeMat(mats, team, { emissive: team, emissiveIntensity: 0.35 }), 0, 0.07, 0).rotation.x = Math.PI / 2;
 
-  const box = (w: number, h: number, d: number) => new THREE.BoxGeometry(w, h, d);
-  if (type === 'hero') {
-    // A scavenger-knight in salvaged plate, with a pack of salvage on its back.
-    const boots = M(0x5d6a6e), torso = M(0xd9cfb4), helm = M(0xc9bfa4), armR = M(0x8d9a9c), armL = M(0x8d9a9c);
-    const blade = M(0xcfd8dc, { metalness: 0.6, roughness: 0.3 }), gem = M(0x58d6a9, { emissive: 0x58d6a9, emissiveIntensity: 0.4 });
-    for (const x of [-0.1, 0.1]) add(body, box(0.14, 0.33, 0.17), boots, x, 0.245, 0);
-    add(body, box(0.4, 0.2, 0.25), torso, 0, 0.5, 0);
-    add(body, box(0.46, 0.17, 0.28), torso, 0, 0.67, 0);
-    add(body, box(0.3, 0.32, 0.15), M(0x6e4a22), 0, 0.62, -0.2);
-    add(body, new THREE.CylinderGeometry(0.03, 0.03, 0.4, 6), M(0x3c4a4e, { metalness: 0.5 }), 0.1, 0.85, -0.22);
-    add(body, new THREE.SphereGeometry(0.14, 12, 9), helm, 0, 0.88, 0.01);
-    add(body, box(0.26, 0.06, 0.1), helm, 0, 0.84, 0.06);
-    add(body, box(0.18, 0.035, 0.02), M(0x58d6a9, { emissive: 0x58d6a9, emissiveIntensity: 1.2 }), 0, 0.88, 0.14);
-    add(body, box(0.11, 0.34, 0.13), armR, 0.29, 0.56, 0.02);
-    add(body, box(0.11, 0.34, 0.13), armL, -0.29, 0.56, 0.02);
-    add(body, new THREE.OctahedronGeometry(0.045), gem, 0, 0.68, 0.15);
-    add(body, box(0.05, 0.035, 0.55), blade, 0.29, 0.4, 0.33);
-    add(body, box(0.18, 0.04, 0.04), M(0x6e4a22), 0.29, 0.4, 0.07);
-    Object.assign(slots, { helmet: [helm], body: [torso], boots: [boots], 'hand-1': [armR, blade], 'hand-2': [armL], amulet: [gem] });
-  } else if (type === 'husk') {
-    const rust = M(COLORS.husk), dark = M(0x7a3a26), eye = M(COLORS.coin, { emissive: COLORS.coin, emissiveIntensity: 1.4 });
-    const torso = add(body, new THREE.SphereGeometry(0.28, 10, 8), rust, 0, 0.48, -0.02, [1, 0.95, 0.8]);
-    torso.rotation.x = 0.4;
-    for (const [x, y, z, s] of [[-0.12, 0.66, -0.16, 0.1], [0.14, 0.6, -0.18, 0.08], [0.02, 0.74, -0.08, 0.07]]) add(body, new THREE.DodecahedronGeometry(s), dark, x, y, z);
-    add(body, new THREE.SphereGeometry(0.13, 10, 8), rust, 0, 0.66, 0.2);
-    for (const x of [-0.05, 0.05]) add(body, new THREE.SphereGeometry(0.025, 6, 5), eye, x, 0.69, 0.32);
-    for (const x of [-0.27, 0.27]) {
-      const arm = add(body, new THREE.CylinderGeometry(0.05, 0.07, 0.5, 6), dark, x, 0.36, 0.12);
-      arm.rotation.x = 0.35;
-      arm.rotation.z = x > 0 ? 0.2 : -0.2;
-    }
-    for (const x of [-0.11, 0.11]) add(body, new THREE.CylinderGeometry(0.06, 0.07, 0.22, 6), dark, x, 0.19, -0.02);
-  } else if (type === 'arbalist') {
-    const robe = M(COLORS.arbalist), wood = M(0x6e4a22), bow = M(COLORS.hero), eye = M(COLORS.trap, { emissive: COLORS.trap, emissiveIntensity: 1.3 });
-    add(body, new THREE.ConeGeometry(0.26, 0.62, 10), robe, 0, 0.39, 0);
-    add(body, new THREE.SphereGeometry(0.16, 10, 8), robe, 0, 0.68, 0);
-    add(body, new THREE.ConeGeometry(0.15, 0.32, 10), robe, 0, 0.92, -0.02);
-    add(body, new THREE.SphereGeometry(0.09, 8, 6), M(COLORS.ink), 0, 0.8, 0.06);
-    add(body, box(0.1, 0.02, 0.02), eye, 0, 0.81, 0.15);
-    add(body, box(0.06, 0.06, 0.45), wood, 0.12, 0.6, 0.25);
-    const arc = add(body, new THREE.TorusGeometry(0.2, 0.02, 6, 16, Math.PI), bow, 0.12, 0.6, 0.42);
-    arc.rotation.x = Math.PI / 2;
-    add(body, box(0.4, 0.01, 0.01), M(0xd5dde0), 0.12, 0.6, 0.42);
-  } else {
-    add(body, new THREE.CapsuleGeometry(0.2, 0.4, 4, 10), M(0x9aa4a6), 0, 0.42, 0);
+  // One material per paint, shared by every part painted with it.
+  const paints: Record<string, THREE.MeshStandardMaterial> = {};
+  for (const [name, p] of Object.entries(model.paints)) {
+    paints[name] = makeMat(mats, p.color, {
+      ...(p.metalness !== undefined && { metalness: p.metalness }),
+      ...(p.roughness !== undefined && { roughness: p.roughness }),
+      ...(p.glow !== undefined && { emissive: p.color, emissiveIntensity: p.glow }),
+    });
   }
+  for (const part of model.parts) {
+    const mat = paints[part.paint];
+    if (!mat) throw new Error(`The ${type} model has a part painted "${part.paint}", which is not one of its paints.`);
+    const mesh = add(body, geometry(part.shape), mat, ...part.at, part.scale);
+    if (part.turn) mesh.rotation.set(...part.turn);
+  }
+
+  const slots: Figure['slots'] = {};
+  for (const [slot, names] of Object.entries(model.slots ?? {}) as [Slot, string[]][]) slots[slot] = names.map((n) => paints[n]);
   return { root, body, mats, slots };
 }
 

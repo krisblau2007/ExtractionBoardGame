@@ -29,21 +29,27 @@
       { "use": "spent", "effect": { "meleeAttack": 3 }, "text": "+3 attack on your next melee attack." },
       { "use": "lost", "effect": { "allAdjacent": true }, "text": "Your next melee attack hits every adjacent enemy." }
     ] },
+
   { "id": "buckler", "name": "Buckler", "kind": "shield", "w": 2, "h": 2, "rarity": "common", "classes": ["reclaimer"],
     "abilities": [{ "use": "spent", "when": "attacked", "effect": { "shield": 1 }, "text": "When attacked: Shield 1 against that attack." }] },
+
   { "id": "lantern", "name": "Lantern", "kind": "held", "w": 1, "h": 2, "rarity": "common",
     "abilities": [{ "use": "spent", "effect": { "range": 1 }, "text": "+1 range on your next ranged attack." }] },
   { "id": "field-kit", "name": "Field Kit", "kind": "held", "w": 1, "h": 2, "rarity": "uncommon",
     "abilities": [{ "use": "lost", "effect": { "heal": 3 }, "text": "Heal 3." }] },
 
   { "id": "iron-cap", "name": "Iron Cap", "kind": "helmet", "w": 2, "h": 2, "rarity": "common", "classes": ["reclaimer"],
-    "abilities": [{ "use": "lost", "when": "attacked", "effect": { "noCrit": true }, "text": "When attacked with a x2 modifier: it counts as +0 instead." }] },
+    "abilities": [
+      { "use": "lost", "when": "attacked", "effect": { "noCrit": true }, "text": "When attacked with a x2 modifier: it counts as +0 instead." }
+    ] },
+
   { "id": "scale-coat", "name": "Scale Coat", "kind": "body-armor", "w": 2, "h": 3, "rarity": "uncommon", "classes": ["reclaimer"],
     "abilities": [{ "use": "spent", "when": "attacked", "effect": { "shield": 1 }, "text": "When attacked: Shield 1 against that attack." }] },
   { "id": "plated-vest", "name": "Plated Vest", "kind": "body-armor", "w": 2, "h": 3, "rarity": "rare", "classes": ["reclaimer"],
     "abilities": [{ "use": "lost", "when": "attacked", "effect": { "negate": true }, "text": "When attacked: negate the attack completely." }] },
   { "id": "bastion-plate", "name": "Bastion Plate", "kind": "body-armor", "w": 2, "h": 3, "rarity": "epic", "classes": ["reclaimer"], "maxHp": 3,
     "text": "Permanent: you have 3 more health." },
+
   { "id": "treads", "name": "Treads", "kind": "boots", "w": 2, "h": 2, "rarity": "common",
     "abilities": [{ "use": "spent", "effect": { "move": 1 }, "text": "+1 move on your current or next move." }] },
   { "id": "servo-greaves", "name": "Servo Greaves", "kind": "boots", "w": 2, "h": 2, "rarity": "legendary", "classes": ["reclaimer"], "move": 1,
@@ -53,6 +59,7 @@
     "abilities": [{ "use": "spent", "effect": { "heal": 1 }, "text": "Heal 1." }] },
   { "id": "bone-ring", "name": "Bone Ring", "kind": "ring", "w": 1, "h": 1, "rarity": "uncommon",
     "abilities": [{ "use": "lost", "effect": { "recoverDiscard": 1 }, "text": "Return one discarded card to your hand." }] },
+
   { "id": "cog-amulet", "name": "Cog Amulet", "kind": "amulet", "w": 1, "h": 1, "rarity": "rare",
     "abilities": [{ "use": "spent", "effect": { "clearExposed": true }, "text": "Remove Exposed from yourself." }] },
 
@@ -73,13 +80,17 @@
 
   { "id": "brass-cog", "name": "Brass Cog", "kind": "trinket", "w": 1, "h": 1, "rarity": "common", "text": "Worth something to a vendor." },
   { "id": "silver-locket", "name": "Silver Locket", "kind": "trinket", "w": 1, "h": 1, "rarity": "uncommon", "text": "Worth something to a vendor." },
-  { "id": "etched-gear-plate", "name": "Etched Gear Plate", "kind": "trinket", "w": 1, "h": 2, "rarity": "rare", "text": "Worth a good deal to a vendor." },
-  { "id": "gilded-reliquary", "name": "Gilded Reliquary", "kind": "trinket", "w": 2, "h": 2, "rarity": "epic", "text": "Worth a fortune to a vendor." },
+  { "id": "etched-gear-plate", "name": "Etched Gear Plate", "kind": "trinket", "w": 1, "h": 2, "rarity": "rare",
+    "text": "Worth a good deal to a vendor." },
+  { "id": "gilded-reliquary", "name": "Gilded Reliquary", "kind": "trinket", "w": 2, "h": 2, "rarity": "epic",
+    "text": "Worth a fortune to a vendor." },
   { "id": "star-glass-core", "name": "Star-glass Core", "kind": "trinket", "w": 1, "h": 1, "rarity": "legendary", "text": "Priceless, nearly." },
 
   { "id": "sleeve", "name": "Card Sleeve", "kind": "sleeve", "w": 1, "h": 1, "rarity": "uncommon",
     "text": "Drop it on a found card to sleeve it. A sleeved card survives a failed run." },
+
   { "id": "coins", "name": "Coins", "kind": "coins", "w": 1, "h": 1, "stack": 99,
     "text": "Spent at shops and menders. Up to 99 stack in one space." },
+
   { "id": "card", "name": "Card", "kind": "card", "w": 1, "h": 1, "text": "" }
 ]

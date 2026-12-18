@@ -1,5 +1,6 @@
 import poolsJson from '../data/lootpools.json';
-import { CARDS, ENEMIES, RULES } from './data';
+import { dropsOfKind } from './checks';
+import { CARDS, RULES } from './data';
 import { next, pick } from './rng';
 import { GEAR, shopPrice, stackMax, type Rarity } from './stash';
 
@@ -30,7 +31,7 @@ export interface LootSlot { name: string; chance: number; count?: number; kinds:
 export const LOOT = poolsJson as unknown as Record<string, LootPool>;
 
 /** Items that can drop for a kind: every item of that kind, except the starting deckbox. */
-export const itemsOfKind = (kind: string) => Object.values(GEAR).filter((g) => g.kind === kind && !g.starter && g.kind !== 'card' && g.kind !== 'coins').map((g) => g.id);
+export const itemsOfKind = (kind: string) => dropsOfKind(Object.values(GEAR), kind).map((g) => g.id);
 
 /** One thing rolled: an item, a card (gear "card") or a stack of coins. */
 export interface Drop { gear: string; card?: string; count?: number }
@@ -80,28 +81,4 @@ const optionsOf = (pool: LootPool, kind: string): Drop[] =>
 function weighted<T>(holder: { rng: number }, list: T[], weight: (x: T) => number): number {
   let roll = next(holder) * list.reduce((sum, x) => sum + weight(x), 0);
   return Math.max(0, list.findIndex((x) => (roll -= weight(x)) < 0));
-}
-
-/** Mistakes in the data files, such as a pool naming an item that does not exist. */
-export function lootProblems(): string[] {
-  const problems: string[] = [];
-  for (const [id, pool] of Object.entries(LOOT)) {
-    for (const s of pool.slots) {
-      const where = `Pool "${id}" slot "${s.name}"`;
-      if (!(s.chance > 0 && s.chance <= 1)) problems.push(`${where} needs a chance above 0 and at most 1.`);
-      if (s.count != null && !(Number.isInteger(s.count) && s.count >= 1)) problems.push(`${where} needs a count that is a whole number, 1 or more.`);
-      for (const [k, chance] of Object.entries(s.kinds)) {
-        if (!optionsOf(pool, k).length) problems.push(`${where} lists an item kind "${k}" with nothing in it.`);
-        if (!(chance > 0)) problems.push(`${where} gives "${k}" a chance that is not above 0.`);
-      }
-      const total = Object.values(s.kinds).reduce((n, c) => n + c, 0);
-      if (Math.abs(total - 1) > 1e-9) problems.push(`${where} has kind chances adding up to ${+total.toFixed(4)}, not 1.`);
-    }
-    if (pool.cards.length && !pool.slots.some((s) => 'card' in s.kinds)) problems.push(`Pool "${id}" lists cards but no slot has "card", so they never drop.`);
-    for (const c of pool.cards) if (!CARDS[c]) problems.push(`Pool "${id}" lists an unknown card "${c}".`);
-    if (pool.coinsMin > pool.coinsMax) problems.push(`Pool "${id}" has coinsMin above coinsMax.`);
-  }
-  for (const e of Object.values(ENEMIES)) if (e.loot && !LOOT[e.loot]) problems.push(`Enemy "${e.id}" uses an unknown loot pool "${e.loot}".`);
-  for (const g of Object.values(GEAR)) if (g.rarity && !RARITIES[g.rarity]) problems.push(`Item "${g.id}" has an unknown rarity "${g.rarity}".`);
-  return problems;
 }

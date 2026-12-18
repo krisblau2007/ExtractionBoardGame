@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { CARDS, HERO, REWARDS } from '../engine/data';
-import { coins as coinsOf, menderPrice } from '../engine/game';
+import { coins as coinsOf } from '../engine/inventory';
+import { menderPrice } from '../engine/rewards';
 import { dropName, priceOf } from '../engine/loot';
 import { GEAR } from '../engine/stash';
 import type { Action, GameState, ObjectKind, PrepObject } from '../engine/types';

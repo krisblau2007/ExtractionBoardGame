@@ -13,5 +13,7 @@
     "noEmit": true,
     "types": ["vite/client"]
   },
-  "include": ["src", "tests"]
+  "include": ["src", "tests", "editor"],
+  // The editor's server runs in Node, inside Vite, whose types are not installed here.
+  "exclude": ["editor/server.ts"]
 }

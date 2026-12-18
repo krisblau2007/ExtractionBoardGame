@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { CARDS } from '../engine/data';
-import { abilityState, picksFor, readyItems, whyNotUseItem } from '../engine/game';
+import { abilityState, picksFor, readyItems, whyNotUseItem } from '../engine/items';
 import { GEAR, inSlot, SLOTS, thing, usesLeft, type Ability, type GearKind, type Slot, type Thing } from '../engine/stash';
 import type { Action, GameState } from '../engine/types';
 import { CardFace } from './CardFace';

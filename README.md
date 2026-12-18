@@ -47,6 +47,14 @@ The first command puts the finished game in the `dist` folder. The second runs i
 npm test
 ```
 
+## Edit the game's data
+
+With the game running (`npm run dev`), open **http://localhost:5173/editor**. It edits the cards, items, enemies,
+loot pools, floors and rules in `src/data`, checks them as you go, and saves them back to the files, laid out as
+they are written by hand. A game open in another tab reloads with the change.
+
+The editor only exists while `npm run dev` runs. It is not part of the published game.
+
 ## Troubleshooting
 
 **"npm is not recognized":** close VS Code completely and reopen it. If that doesn't help, reinstall Node.js.
