@@ -44,7 +44,12 @@ export interface LootContainer {
 }
 
 /** Modifiers are added to the enemy's base stats. A null attack means it does not attack. */
-export interface EnemyAction { name: string; initiative: number; move: number; attack: number | null }
+export type EnemyStep = 'move' | 'attack';
+/**
+ * An enemy action card. Move, attack and range are added to the enemy's own. `steps` is the order it acts in,
+ * such as ["attack", "move", "attack"]; it is ["move", "attack"] when left out.
+ */
+export interface EnemyAction { name: string; initiative: number; move: number; attack: number | null; range?: number; steps?: EnemyStep[] }
 export interface EnemyType { id: string; name: string; hp: number; move: number; attack: number; range: number; actions: EnemyAction[]; loot?: string }
 
 export type TileKind = 'floor' | 'obstacle' | 'object' | 'difficult' | 'trap' | 'door' | 'stairs' | 'extraction';
@@ -99,6 +104,7 @@ export interface Turn {
   action?: string;
   move?: number;
   attack?: number | null;
+  range?: number;
 }
 
 export type GameEvent =
@@ -163,6 +169,8 @@ export interface GameState {
   acting: string | null;
   /** Enemies still to act, and what happens once they have. */
   queue: string[];
+  /** The enemy acting, and the steps of its action still to come. Kept while play stops for the player to respond. */
+  underway: { id: string; left: EnemyStep[] } | null;
   then: 'heroTurn' | 'endRound' | 'finishRest' | null;
   /**
    * The attack waiting on the player in the 'defend' phase. `base` is the attack before its modifier;

@@ -5,7 +5,26 @@ import { COLORS } from '../render/palette';
 import { toWorld } from '../world';
 import { drawLoot, drawObject, drawTile, drawWalls } from './terrain';
 
-export type Highlight = 'move' | 'trap' | 'attack' | 'use';
+/**
+ * - move, trap, attack, use: what the hero can click.
+ * - range: hexes the hero's attack reaches. target: an enemy chosen, waiting for the attack to be confirmed.
+ * - threat: what a hovered enemy can hit without moving. threatFar: what it could hit after moving.
+ *   reach: where it could move (an outline only).
+ */
+export type Highlight = 'move' | 'trap' | 'attack' | 'use' | 'range' | 'target' | 'threat' | 'threatFar' | 'reach';
+
+/** Color, and how strongly the hex is filled and outlined. */
+const STYLE: Record<Highlight, { color: number; fill: number; ring: number }> = {
+  move: { color: COLORS.move, fill: 0.22, ring: 0.9 },
+  trap: { color: COLORS.trap, fill: 0.22, ring: 0.9 },
+  attack: { color: COLORS.attack, fill: 0.22, ring: 0.9 },
+  use: { color: COLORS.use, fill: 0.22, ring: 0.9 },
+  range: { color: COLORS.attack, fill: 0.16, ring: 0.55 },
+  target: { color: COLORS.attack, fill: 0.5, ring: 1 },
+  threat: { color: COLORS.threat, fill: 0.48, ring: 0 },
+  threatFar: { color: COLORS.threat, fill: 0.17, ring: 0 },
+  reach: { color: COLORS.reach, fill: 0, ring: 0.75 },
+};
 
 /** A flat hex lying on the table, optionally with a hole in it, for highlights. */
 function flatHex(outer: number, inner = 0) {
@@ -42,7 +61,8 @@ export class Board {
   /** Rebuilds the tiles, walls, objects and loot when any of them changed. */
   show(s: GameState) {
     const revealed = Object.entries(s.tiles).filter(([, t]) => t.revealed);
-    const sacks = Object.values(s.containers).filter((c) => c.kind !== 'rewardChest');
+    // Loot in a room behind a closed door stays hidden until the room is revealed.
+    const sacks = Object.values(s.containers).filter((c) => c.kind !== 'rewardChest' && s.tiles[c.at]?.revealed);
     const sig = JSON.stringify([revealed, s.objects && Object.entries(s.objects).map(([k, o]) => [k, o.kind, o.used]), sacks.map((c) => [c.at, c.kind])]);
     if (sig === this.sig) return;
     this.sig = sig;
@@ -74,17 +94,18 @@ export class Board {
     }
   }
 
-  highlight(hexes: Map<string, Highlight>) {
+  highlight(hexes: Iterable<readonly [string, Highlight]>) {
     for (const m of this.marks.children) ((m as THREE.Mesh).material as THREE.Material).dispose();
     this.marks.clear();
     for (const [k, kind] of hexes) {
       const p = toWorld(parseKey(k));
-      const color = COLORS[kind];
-      const fill = new THREE.Mesh(HL_FILL, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false }));
-      const ring = new THREE.Mesh(HL_RING, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.9, depthWrite: false }));
-      fill.position.set(p.x, 0.012, p.z);
-      ring.position.set(p.x, 0.014, p.z);
-      this.marks.add(fill, ring);
+      const { color, fill, ring } = STYLE[kind];
+      for (const [shape, opacity, y] of [[HL_FILL, fill, 0.012], [HL_RING, ring, 0.014]] as const) {
+        if (!opacity) continue;
+        const mesh = new THREE.Mesh(shape, new THREE.MeshBasicMaterial({ color, transparent: true, opacity, depthWrite: false }));
+        mesh.position.set(p.x, y, p.z);
+        this.marks.add(mesh);
+      }
     }
   }
 

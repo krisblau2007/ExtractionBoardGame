@@ -70,7 +70,8 @@ export class Tabletop {
     return { x: box.left + p.x, y: box.top + p.y };
   }
 
-  highlight(hexes: Map<string, Highlight>) {
+  /** Several highlights can share a hex, such as an enemy's reach outline over its attack shade. */
+  highlight(hexes: Iterable<readonly [string, Highlight]>) {
     // After a live code reload, React can still hold the old, destroyed tabletop for a moment.
     if (!this.alive) return;
     this.board.highlight(hexes);

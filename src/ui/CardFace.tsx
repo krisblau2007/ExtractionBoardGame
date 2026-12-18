@@ -4,12 +4,14 @@ import type { AttackHalf, Card, GameState, MoveHalf } from '../engine/types';
 interface Half { on: boolean; disabled: boolean; pick: () => void }
 
 /** `state` supplies the bonuses from items, so cards show what they will really do. */
-export function CardFace({ card, state, attack, move }: { card: Card; state: GameState; attack?: Half; move?: Half }) {
+/** `onHover` hears which half the pointer is over, or null when it leaves. */
+export function CardFace({ card, state, attack, move, onHover }: { card: Card; state: GameState; attack?: Half; move?: Half; onHover?: (half: 'attack' | 'move' | null) => void }) {
   const half = (cls: string, [main, ...rest]: string[], lost: boolean | undefined, h?: Half) => {
     const body = <><strong>{main}</strong>{rest.map((l) => <span key={l} title={HELP[l.split(' ')[0]]}>{l}</span>)}{lost && <em>Lost when used</em>}</>;
+    const hover = onHover && { onMouseEnter: () => onHover(cls as 'attack' | 'move'), onMouseLeave: () => onHover(null) };
     return h
-      ? <button className={`half ${cls} ${h.on ? 'on' : ''}`} disabled={h.disabled} onClick={h.pick}>{body}</button>
-      : <span className={`half ${cls}`}>{body}</span>;
+      ? <button className={`half ${cls} ${h.on ? 'on' : ''}`} disabled={h.disabled} onClick={h.pick} {...hover}>{body}</button>
+      : <span className={`half ${cls}`} {...hover}>{body}</span>;
   };
   return (
     <>

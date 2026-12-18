@@ -133,12 +133,12 @@ export function ConfirmCard({ id, onYes, onClose }: { id: string; onYes: () => v
   );
 }
 
-export interface Settings { confirmPrep: boolean }
+export interface Settings { confirmPrep: boolean; confirmAttack: boolean }
 const STORE = 'settings';
 
 export function useSettings(): [Settings, (s: Settings) => void] {
   const [settings, set] = useState<Settings>(() => {
-    const defaults = { confirmPrep: true };
+    const defaults = { confirmPrep: true, confirmAttack: true };
     try {
       return { ...defaults, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') };
     } catch {
@@ -157,6 +157,10 @@ export function SettingsDialog({ settings, change, onClose }: { settings: Settin
       <label className="setting">
         <input type="checkbox" checked={settings.confirmPrep} onChange={(e) => change({ ...settings, confirmPrep: e.target.checked })} />
         <span>Confirmation on action selection in prep rooms</span>
+      </label>
+      <label className="setting">
+        <input type="checkbox" checked={settings.confirmAttack} onChange={(e) => change({ ...settings, confirmAttack: e.target.checked })} />
+        <span>Confirm attack targets (click the enemy again, or Confirm attack)</span>
       </label>
       <div className="buttons"><button onClick={onClose}>Close</button></div>
     </Modal>

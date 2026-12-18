@@ -1,11 +1,11 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Tabletop, type Highlight } from '../tabletop/Tabletop';
-import { heroReach, heroTargets } from '../engine/board';
+import { heroReach, heroTargets, hexesInRange } from '../engine/board';
 import { CARDS, ENEMIES, FLOORS, FREE_MOVE, HERO } from '../engine/data';
-import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, heroEdge, keptXp, longRestHeal, modified, modLabel, moveHalf, negates, newRun, openable, redrawCost, rewardLeftBehind, turnOrder, whyNotRedraw } from '../engine/game';
+import { apply, attackHalf, boosted, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, enemyThreat, heroEdge, type Threat, itemBonus, keptXp, longRestHeal, modified, modLabel, moveHalf, negates, newRun, openable, redrawCost, rewardLeftBehind, turnOrder, undoKind, whyNotRedraw } from '../engine/game';
 import { key, same, type Hex } from '../engine/hex';
 import { packForRun, returnFromRun, type Profile, type RunOutcome } from '../engine/stash';
-import type { Action, Edge, GameEvent, GameState, ModifierDeck, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
+import type { Action, AttackHalf, Edge, GameEvent, GameState, ModifierDeck, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
 import { CardFace } from './CardFace';
 import { ItemBar } from './Items';
 import { InventoryWindow } from './Loot';
@@ -15,6 +15,8 @@ import { loadProfile, saveProfile, StashScreen } from './Stash';
 
 /** Which half of the played card the player is aiming. */
 type Mode = { half: 'attack' | 'move'; basic: boolean } | null;
+/** A point the Undo button can go back to: the game, what was being aimed, and the targets chosen. */
+type Step = { state: GameState; mode: Mode; targets: string[] | null };
 
 const randomSeed = () => Date.now() % 2 ** 31;
 /** Adding ?seed=123 to the address replays a particular run. */
@@ -39,6 +41,10 @@ function returnNotice(won: boolean, o: RunOutcome): string {
 function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (notice: string) => void }) {
   const [state, setState] = useState<GameState>(() => newRun(seed, kit));
   const [mode, setMode] = useState<Mode>(null);
+  /** Enemies chosen for the aimed attack, waiting for the player to confirm it. */
+  const [targets, setTargets] = useState<string[] | null>(null);
+  /** The attack range of the card half under the pointer, to show on the board. */
+  const [hoverRange, setHoverRange] = useState<number | null>(null);
   const [busy, setBusy] = useState(false);
   /** Cards selected to negate an attack. */
   const [picks, setPicks] = useState<string[]>([]);
@@ -65,6 +71,8 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   /** The modifier decks while an action is animating, as they are after each draw. */
   const [liveDecks, setLiveDecks] = useState<{ hero?: ModifierDeck; enemy?: ModifierDeck }>({});
   const [shuffles, setShuffles] = useState({ hero: 0, enemy: 0 });
+  /** Undo steps this turn, oldest first. Cleared by anything that cannot be undone. */
+  const [history, setHistory] = useState<Step[]>([]);
   const host = useRef<HTMLDivElement>(null);
   const won = state.phase === 'extracted';
   const over = won || state.phase === 'failed';
@@ -102,12 +110,12 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
       if (e.t === 'turn') setLive((l) => ({ order: l?.order ?? turnOrder(state), current: e.who }));
       showModifiers(e);
     });
-    // A free move used up leaves nothing else to do, so the turn ends by itself. Stopping it early does not.
-    if (action.type === 'move' && next.prep && next.active === FREE_MOVE && next.usedMove && !next.moving) {
-      next = apply(next, { type: 'endTurn' });
-      await tabletop.play(next.events, next, showModifiers);
-    }
+    const kind = undoKind(state, action, next);
+    if (kind === 'step') setHistory((h) => [...h, { state, mode, targets }]);
+    if (kind === 'lock') setHistory([]);
     setState(next);
+    setTargets(null);
+    setHoverRange(null);
     setLive(null);
     setLiveDecks({});
     setPicks([]);
@@ -118,6 +126,55 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     setBusy(false);
     return next;
   }
+
+  /**
+   * Aiming and choosing targets change nothing in the game, so they share one undo step: undoing goes back to before
+   * the first of them since the game last changed, however often the player switched in between.
+   */
+  function aimStep() {
+    setHistory((h) => (h.at(-1)?.state === state ? h : [...h, { state, mode, targets }]));
+  }
+
+  /** Aims a half of the played card. Changing what is aimed can be undone. */
+  function aim(m: Mode) {
+    if (m?.half === mode?.half && m?.basic === mode?.basic) return;
+    aimStep();
+    setMode(m);
+    setTargets(null);
+  }
+
+  /**
+   * Clicking an enemy while aiming an attack chooses it, and clicking it again attacks. An attack on all enemies in
+   * range chooses them all. With the setting off, the first click attacks.
+   */
+  function chooseTarget(id: string) {
+    if (!aiming || aiming.half !== 'attack') return;
+    if (!settings.confirmAttack || targets?.includes(id)) return void act({ type: 'attack', basic: aiming.basic, target: id });
+    const half = attackHalf(state, aiming.basic);
+    aimStep();
+    setTargets(half.all ? heroTargets(state, half.range).map((e) => e.id) : [id]);
+  }
+
+  /** Goes back one step. Gear moved since then goes back with it. */
+  function undo() {
+    const step = history.at(-1);
+    if (!step || busy || !tabletop) return;
+    setHistory(history.slice(0, -1));
+    tabletop.show(step.state);
+    setState(step.state);
+    setMode(step.mode);
+    setTargets(step.targets);
+    setProblem('');
+    setHovered(null);
+  }
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !e.shiftKey) { e.preventDefault(); undo(); }
+    };
+    addEventListener('keydown', onKey);
+    return () => removeEventListener('keydown', onKey);
+  });
 
   /** Shows modifier draws and shuffles as they are animated. Names come from `state`, where the target is still alive. */
   function showModifiers(e: GameEvent) {
@@ -141,6 +198,8 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   async function use(k: string) {
     if (busy) return;
     const object = state.objects[k];
+    // Prep room objects cannot be undone past, even just looking, so nothing bought can be taken back.
+    setHistory([]);
     if (object.kind !== 'rewardChest') {
       if (!object.seen) await act({ type: 'lookAt', at: k });
       return setUsing(k);
@@ -153,6 +212,8 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   /** Opens a container's window, first ending a move that is partly spent. */
   async function openLoot(id: string) {
     if (state.moving && !(await act({ type: 'openLoot', container: id }))) return;
+    // Seeing what is inside cannot be undone.
+    setHistory([]);
     setLooking(id);
   }
 
@@ -162,14 +223,14 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     const m = new Map<string, Highlight>();
     if (!aiming || busy) return m;
     if (aiming.half === 'attack') {
-      for (const e of heroTargets(state, attackHalf(state, aiming.basic).range)) m.set(key(e.at), 'attack');
+      for (const e of heroTargets(state, attackHalf(state, aiming.basic).range)) m.set(key(e.at), targets?.includes(e.id) ? 'target' : 'attack');
     } else {
       const half = moveHalf(state, aiming.basic);
       const { left, jump } = state.moving ?? { left: half.amount, jump: !!half.jump };
       for (const [k, r] of heroReach(state, left, jump)) m.set(k, r.trap ? 'trap' : 'move');
     }
     return m;
-  }, [state, aiming, busy]);
+  }, [state, aiming, busy, targets]);
 
   /** Targets the aimed attack would hit with advantage or disadvantage, by unit id. */
   const edges = useMemo(() => {
@@ -185,11 +246,33 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
 
   useEffect(() => { tabletop?.markEdges(edges); }, [tabletop, edges]);
 
+  /** Shading under the clickable highlights: the reach of the attack aimed or hovered, and of a hovered enemy. */
+  const underlay = useMemo(() => {
+    const out: [string, Highlight][] = [];
+    if (busy) return out;
+    const range = hoverRange ?? (aiming?.half === 'attack' ? attackHalf(state, aiming.basic).range : null);
+    if (range && range > 1) for (const k of hexesInRange(state, state.hero.at, range)) out.push([k, 'range']);
+    const foe = hovered && state.enemies.find((e) => same(e.at, hovered));
+    if (foe) {
+      const t = enemyThreat(state, foe);
+      for (const k of t.far) out.push([k, 'threatFar']);
+      for (const k of t.near) out.push([k, 'threat']);
+      for (const k of t.reach) if (k !== key(foe.at)) out.push([k, 'reach']);
+    }
+    return out;
+  }, [state, aiming, busy, hoverRange, hovered]);
+
+  /** The range of a card's attack as it would be played now, with item bonuses. */
+  const cardRange = (id: string) => {
+    const a = CARDS[id].attack;
+    return a ? boosted(a, itemBonus(state, 'attack')).range : null;
+  };
+
   const usable = useMemo(() => (busy ? [] : Object.keys(state.objects).filter((k) => canUse(state, k))), [state, busy]);
 
   useEffect(() => {
-    tabletop?.highlight(new Map([...marks, ...usable.map((k) => [k, 'use'] as const)]));
-  }, [tabletop, marks, usable]);
+    tabletop?.highlight([...underlay, ...marks, ...usable.map((k) => [k, 'use'] as const)]);
+  }, [tabletop, marks, usable, underlay]);
 
   if (tabletop) {
     tabletop.onHover = setHovered;
@@ -203,10 +286,11 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
       }
       else {
         const target = state.enemies.find((e) => same(e.at, h));
-        if (target) void act({ type: 'attack', basic: aiming.basic, target: target.id });
+        if (target) chooseTarget(target.id);
       }
     };
-    if (import.meta.env.DEV) Object.assign(window, { game: { state, tabletop, marks, usable, busy, act } });
+    // For testing in the browser: `load` replaces the game state, to set up a scene.
+    if (import.meta.env.DEV) Object.assign(window, { game: { state, tabletop, marks, usable, busy, act, load: (next: GameState) => { tabletop.show(next); setState(next); setHistory([]); setMode(null); setTargets(null); } } });
   }
 
   const aimedHalf = aiming && !state.moving ? (aiming.half === 'attack' ? attackHalf(state, aiming.basic) : moveHalf(state, aiming.basic)) : null;
@@ -216,6 +300,9 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const tipObject = !busy && hovered && state.objects[key(hovered)];
   const tipSack = !busy && !tipUnit && hovered && Object.values(state.containers).find((c) => c.kind !== 'rewardChest' && c.at === key(hovered));
   const sacks = busy ? [] : openable(state).filter((c) => c.kind !== 'rewardChest');
+  const undoButton = history.length > 0 && (
+    <button disabled={busy} title="Take back your last move or choice (Ctrl+Z). Modifier draws, doors, loot, prep room objects and the end of your turn cannot be undone." onClick={undo}>Undo</button>
+  );
   const openButtons = sacks.map((c) => (
     <button key={c.id} className="use" onClick={() => openLoot(c.id)}>Open {c.name}{state.moving ? ' and end movement' : ''}</button>
   ));
@@ -253,6 +340,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
               <p>{state.prep ? 'Prep room: move freely and use what you find. Once you step on the door, you cannot come back.' : state.hand.length ? 'Choose a card to play.' : 'Your hand is empty. Rest to recover your discarded cards.'}</p>
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {openButtons}
+              {undoButton}
               {canRest(state) && (
                   <>
                     <button disabled={busy} title="Recover your discarded cards, but lose one drawn at random. You see it first, and can pay health to redraw. Does not use your turn." onClick={() => setResting('short')}>Short rest</button>
@@ -268,7 +356,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
               )}
               {state.hand.map((id) => (
                 <button key={id} className="card" disabled={busy} onClick={() => choose(id)}>
-                  <CardFace card={CARDS[id]} state={state} />
+                  <CardFace card={CARDS[id]} state={state} onHover={(h) => setHoverRange(h === 'attack' ? cardRange(id) : null)} />
                 </button>
               ))}
               <ItemBar state={state} busy={busy} act={act} aiming={null} />
@@ -346,7 +434,15 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         {state.phase === 'act' && state.active && (
           <>
             <div className="bar">
-              <p>{hint(state, aiming, marks.size)}{edgeHint(edges)}</p>
+              <p>{targets ? 'Click the enemy again or Confirm attack. Click another enemy to change targets.' : hint(state, aiming, marks.size)}{edgeHint(edges)}</p>
+              {targets && aiming?.half === 'attack' && (
+                <>
+                  <ul className="proposed" aria-label="Proposed attacks">
+                    {targets.map((id) => <li key={id}>{proposal(state, attackHalf(state, aiming.basic), id)}</li>)}
+                  </ul>
+                  <button className="danger" disabled={busy} onClick={() => act({ type: 'attack', basic: aiming.basic, target: targets[0] })}>Confirm attack</button>
+                </>
+              )}
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {openButtons}
               {hasEffect && (
@@ -357,6 +453,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
               {state.moving && <button disabled={busy} title="Give up the rest of this move. You can still attack if you have not yet." onClick={() => act({ type: 'stopMoving' })}>End movement early</button>}
               {canDescend(state) && <button className="exit" disabled={busy} onClick={() => act({ type: 'descend' })}>Go down to floor {state.floor + 2}</button>}
               {canExtract(state) && <button className="exit" disabled={busy} onClick={() => act({ type: 'extract' })}>Extract</button>}
+              {undoButton}
               <button disabled={busy} onClick={() => act({ type: 'endTurn' })}>End turn</button>
             </div>
             <div className="hand">
@@ -364,13 +461,14 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
                 <CardFace
                   card={CARDS[state.active]}
                   state={state}
-                  attack={{ on: aiming?.half === 'attack' && !aiming.basic, disabled: busy || state.usedAttack, pick: () => setMode({ half: 'attack', basic: false }) }}
-                  move={{ on: aiming?.half === 'move' && !aiming.basic, disabled: busy || (state.usedMove && !state.moving), pick: () => setMode({ half: 'move', basic: false }) }}
+                  attack={{ on: aiming?.half === 'attack' && !aiming.basic, disabled: busy || state.usedAttack, pick: () => aim({ half: 'attack', basic: false }) }}
+                  move={{ on: aiming?.half === 'move' && !aiming.basic, disabled: busy || (state.usedMove && !state.moving), pick: () => aim({ half: 'move', basic: false }) }}
+                  onHover={(h) => setHoverRange(h === 'attack' && !state.usedAttack ? attackHalf(state, false).range : null)}
                 />
               </div>
               {state.active !== FREE_MOVE && <div className="basics">
-                <button className={aiming?.half === 'attack' && aiming.basic ? 'on' : ''} disabled={busy || state.usedAttack} onClick={() => setMode({ half: 'attack', basic: true })}>Basic Attack {attackHalf(state, true).amount}</button>
-                <button className={aiming?.half === 'move' && aiming.basic ? 'on' : ''} disabled={busy || state.usedMove} onClick={() => setMode({ half: 'move', basic: true })}>Basic Move {moveHalf(state, true).amount}</button>
+                <button className={aiming?.half === 'attack' && aiming.basic ? 'on' : ''} disabled={busy || state.usedAttack} onClick={() => aim({ half: 'attack', basic: true })}>Basic Attack {attackHalf(state, true).amount}</button>
+                <button className={aiming?.half === 'move' && aiming.basic ? 'on' : ''} disabled={busy || state.usedMove} onClick={() => aim({ half: 'move', basic: true })}>Basic Move {moveHalf(state, true).amount}</button>
               </div>}
               <ItemBar state={state} busy={busy} act={act} aiming={aiming?.half ?? null} />
             </div>
@@ -395,7 +493,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         </p>
       </footer>
 
-      {tipUnit && tabletop && <Tooltip unit={tipUnit} order={order} at={tabletop.screenOf(tipUnit.at)} />}
+      {tipUnit && tabletop && <Tooltip unit={tipUnit} state={state} order={order} at={tabletop.screenOf(tipUnit.at)} />}
 
       {tipObject && tabletop && (
         <Tip at={tabletop.screenOf(hovered)}>
@@ -462,6 +560,24 @@ function edgeHint(edges: Map<string, Edge>): string {
   return parts.join('');
 }
 
+/** Explains the shading under a hovered enemy, naming only what is shown. */
+function threatKey(t: Threat): string {
+  const parts = [];
+  if (t.near.length) parts.push('dark where it can attack without moving');
+  if (t.far.length) parts.push(t.near.length ? 'light after moving' : 'where it can attack this round');
+  const shaded = parts.length ? `Shaded: ${parts.join(', ')}. ` : t.attack === null ? 'No attack this round. ' : '';
+  return `${shaded}${t.reach.length > 1 ? 'Outlined: where it can move.' : ''}`.trim();
+}
+
+/** One proposed attack, before its modifier is drawn: "Attack 3: Rust Husk, Disadvantage, has Shield 1". */
+function proposal(s: GameState, half: AttackHalf, id: string): string {
+  const e = s.enemies.find((u) => u.id === id)!;
+  const edge = heroEdge(s, half, e);
+  const shield = effectTotal(e, 'shield'), exposed = effectTotal(e, 'exposed');
+  return [`Attack ${half.amount}: ${ENEMIES[e.type].name}`, ...(edge ? [edge === 'advantage' ? 'Advantage' : 'Disadvantage'] : []),
+    ...(shield ? [`has Shield ${shield}`] : []), ...(exposed ? [`has Exposed ${exposed}`] : [])].join(', ');
+}
+
 const useLabel = (o: PrepObject) => (o.kind === 'rewardChest' && o.used ? 'Look in chest' : OBJECTS[o.kind].use);
 
 
@@ -469,6 +585,7 @@ function hint(s: GameState, mode: Mode, options: number): string {
   if (s.moving && mode?.half === 'move') return `${s.moving.left} movement left. Click a blue hex to keep moving.`;
   if (mode?.half === 'attack') return options ? 'Click an enemy to attack.' : 'No enemy in reach.';
   if (mode?.half === 'move') return options ? 'Click a highlighted hex to move there.' : 'There is nowhere to move.';
+  if (s.active === FREE_MOVE && s.usedMove) return 'Use an item, or end your turn.';
   if (s.usedAttack && s.usedMove) return 'Both halves are used.';
   if (s.usedAttack) return 'Choose a move, or end your turn.';
   if (s.usedMove) return 'Choose an attack, or end your turn.';
@@ -492,7 +609,7 @@ function TurnOrder({ order, current, round }: { order: Turn[]; current: string |
             <div>
               <strong>{t.who === 'hero' ? 'You' : ENEMIES[t.who].name}</strong>
               <span>{t.action ?? (t.who === 'hero' ? 'Choosing a card' : 'Revealed after you play')}</span>
-              {t.move !== undefined && <span>Move {t.move}, {t.attack === null ? 'no attack' : `Attack ${t.attack}`}</span>}
+              {t.move !== undefined && <span>Move {t.move}, {t.attack === null ? 'no attack' : `Attack ${t.attack}`}{t.attack !== null && (t.range ?? 1) > 1 ? `, range ${t.range}` : ''}</span>}
             </div>
             {i === at && <em>Acting</em>}
           </li>
@@ -512,28 +629,31 @@ function Tip({ at, children }: { at: { x: number; y: number }; children: ReactNo
   );
 }
 
-function Tooltip({ unit, order, at }: { unit: Unit; order: Turn[]; at: { x: number; y: number } }) {
+function Tooltip({ unit, state, order, at }: { unit: Unit; state: GameState; order: Turn[]; at: { x: number; y: number } }) {
   const type = unit.type === 'hero' ? null : ENEMIES[unit.type];
   const turn = order.find((t) => t.who === unit.type);
+  const threat = type ? enemyThreat(state, unit) : null;
   const shield = effectTotal(unit, 'shield'), exposed = effectTotal(unit, 'exposed');
   return (
     <Tip at={at}>
-      <h3>{type ? type.name : 'You'}</h3>
+      <div className="tip-head">
+        <h3>{type ? type.name : 'You'}</h3>
+        {type && turn?.action && <span title="This round's action and initiative. The numbers below include it.">{turn.action} ({turn.initiative})</span>}
+      </div>
       <dl>
         <dt>Health</dt><dd>{unit.hp}/{unit.maxHp}</dd>
         {type && (
           <>
-            <dt>Move</dt><dd>{type.move}</dd>
-            <dt>Attack</dt><dd>{type.attack}</dd>
-            <dt>Range</dt><dd>{type.range === 1 ? 'Melee' : type.range}</dd>
+            <dt>Move</dt><dd>{threat!.move}</dd>
+            <dt>Attack</dt><dd>{threat!.attack ?? 'None'}</dd>
+            <dt>Range</dt><dd>{threat!.range === 1 ? 'Melee' : threat!.range}</dd>
           </>
         )}
       </dl>
       {shield > 0 && <p><b>Shield {shield}:</b> attacks deal {shield} less.</p>}
       {exposed > 0 && <p><b>Exposed {exposed}:</b> attacks that hit deal {exposed} more.</p>}
-      {type && turn?.action && (
-        <p>This round: <b>{turn.action} ({turn.initiative})</b><br />Move {turn.move}, {turn.attack === null ? 'no attack' : `Attack ${turn.attack}`}</p>
-      )}
+      {type && !turn?.action && <p className="dim">Base numbers: this round's action is revealed once you play a card.</p>}
+      {threat && <p className="dim">{threatKey(threat)}</p>}
     </Tip>
   );
 }

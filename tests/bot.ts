@@ -132,7 +132,7 @@ const goalCost = (ctx: Ctx, h: Hex) => ctx.goal?.get(key(h))?.cost ?? 60;
 function drawn(s: GameState, e: Unit) {
   const type = ENEMIES[e.type];
   const a = type.actions[s.enemyActions[e.type]];
-  return { init: a.initiative, move: Math.max(0, type.move + a.move), attack: a.attack === null ? null : type.attack + a.attack, range: type.range };
+  return { init: a.initiative, move: Math.max(0, type.move + a.move), attack: a.attack === null ? null : type.attack + a.attack, range: Math.max(1, type.range + (a.range ?? 0)) };
 }
 
 /** Moves the enemies in `v` as the engine would, and returns each attack's damage before shields. */
@@ -142,7 +142,7 @@ function respond(v: GameState, foes: Unit[]): number[] {
     const { move, attack, range } = drawn(v, e);
     // Too far to attack this turn. It would close in a little, but that is left out.
     if (distance(e.at, v.hero.at) > move + range) continue;
-    const path = enemyPath(v, e, move);
+    const path = enemyPath(v, e, move, range);
     if (path.length) e.at = path[path.length - 1];
     if (attack === null || !inReach(v, e.at, v.hero.at, range)) continue;
     hits.push(attack - (range > 1 && distance(e.at, v.hero.at) === 1 ? 1 : 0));

@@ -64,6 +64,8 @@ deck, give items or money, or let the player spend money.
 - Waiting out buffs and debuffs with the free move is fine. Outside the prep room,
   waiting always costs cards.
 - Items that boost moves (Servo Greaves) also boost the free move.
+- Using up the free move does not end the turn. The player ends it, so an item can
+  still be used after moving. (Kris, 17 December 2026.)
 - Mender prices keep rising for the whole run. They do not reset each floor.
 
 ### Failing to extract
@@ -271,6 +273,23 @@ Still being worked out with Kris; see "Open questions".
   The first redraw costs 1, the second 2, the third 3 (6 in all), and so on. The
   redraw stays available until the player confirms.
 
+### Undo (17 December 2026)
+- An Undo button (and Ctrl+Z) takes back the last action, so a misclick does not
+  waste movement or pick the wrong half. It goes back several steps, one at a time.
+- Undoable: moving (also onto a trap), ending a move early, using an item, and
+  choosing a half of the card or a basic action (aiming). Once the attack is
+  carried out and a modifier is drawn, it cannot be undone.
+- Aiming and choosing targets change nothing in the game, so however often the
+  player switches between halves, one undo goes back to before the first click since
+  the game last changed. (Kris, 17 December 2026.)
+- Nothing that brings in randomness or new information can be undone: modifier
+  draws, the short rest card, opening loot, opening a door, the shop and other prep
+  room objects (so no coins can be duplicated), playing a card (which reveals the
+  enemies' actions), and anything after the hero's turn.
+- Such an action throws away all earlier steps, so the player cannot undo past it.
+- Moving gear and sleeves is not a step of its own. Undoing a step from before the
+  change puts the gear back as it was at that step.
+
 ### Modifier draws (17 December 2026)
 - Every attack shows its modifier draw: the attack, the card drawn, and the total.
 - A ranged attack at an adjacent target has disadvantage: two modifiers are drawn
@@ -313,6 +332,42 @@ loads cards, enemies and maps from data files.
   and a shocked face for Exposed (temporary; Kris will choose another icon).
 - Hovering over an enemy shows its stats in a tooltip.
 - The hand is sorted by initiative, lowest on the left.
+
+### Targets and ranges (17 December 2026)
+- Attacks are confirmed before they happen, in case the player misjudged the range.
+  Clicking an enemy chooses it, and the bottom row shows the proposed attack (no
+  modifier: that is only drawn once the attack is carried out). Clicking the same
+  enemy again, or "Confirm attack", carries it out. Choosing a target can be undone.
+- Each proposed attack reads "Attack 3: Rust Husk", listed beside the Confirm attack
+  button: two deep (the height of the bar), then in another column beside them.
+- An attack on several enemies chooses them all, and they are confirmed together.
+- The setting "Confirm attack targets" turns this off. It is on by default.
+- Hovering the attack half of a ranged card, in the hand or in play, shades the hexes
+  in its range. So does aiming a ranged attack.
+- Hovering an enemy shades what it can do this round, by its drawn action (moves and
+  range changes included): darker where it can attack without moving, lighter where
+  it could attack after moving, and an outline on where it can move. Melee enemies
+  show the same. Before the player plays a card, the action is hidden, so the base
+  numbers are used and the tooltip says so.
+- Melee enemies shade everything they can hit this round in the lighter shade, the
+  hexes beside them included. Only ranged enemies use the darker shade.
+- The tooltip shows the enemy's action and initiative for the round at the top right,
+  beside its name, and its numbers centered.
+- Enemy actions can have several steps in order (`steps` in enemies.json, such as
+  ["attack", "move", "attack"]; "move", then "attack", when left out). Each attack
+  step shades what it can hit from every hex the enemy could be on by then, darker
+  only from where it stands now (lighter for melee enemies, as above). So "attack,
+  then move" shades only what it can hit from where it stands, plus the move outline, and "attack, move, attack" dark for the first
+  attack and light for the second. No enemy uses steps yet.
+- Enemies walk into traps (and hazardous terrain, once it exists) only if that is
+  the only way they can attack this turn, as in the Gloomhaven rules. They then take
+  the route through the fewest of them, and the shortest of those, even if the trap
+  kills them: luring them is a tactic. Otherwise they still come as close as they
+  can, stopping short of the trap. (Kris, 17 December 2026.)
+- An enemy killed by a trap gives no experience, and shields do not reduce trap
+  damage. The hover shading counts routes through traps. (Kris, 17 December 2026.)
+- Enemy actions can change range (`range` on an action in enemies.json, added to the
+  enemy's own).
 
 ### Names
 Not chosen yet. All names in the game are placeholders.
@@ -488,7 +543,36 @@ Kris has not ruled on these, so they can change.
 - A redraw that would bring health to 0 is not offered: its button is grayed out and
   says why.
 - The redraw cost is health lost directly, not an attack, so shields do not reduce it.
-- In the dev build, `window.game.act` plays an action, for testing in the browser.
+- In the dev build, `window.game.act` plays an action, and `window.game.load` replaces
+  the game state to set up a scene, for testing in the browser.
+
+### Choices made while building targets and ranges
+Kris has not ruled on these, so they can change.
+- The proposed attack names each target with its attack, advantage or disadvantage,
+  and any Shield or Exposed on it. Clicking another enemy changes the target.
+- Hexes are shaded whether or not a unit stands there, but never obstacles or walls.
+- An enemy's reach follows its real movement rules: it never enters closed doors or
+  the hero's hex, and cannot stop on another enemy. The outline and shading include
+  routes through traps, since it takes them when that is its only way to attack.
+- A trap deals an enemy the same 3 damage as the hero, and an enemy killed by one
+  still drops its loot.
+- After an attack step, the enemy waits for the player to respond (negate, items or
+  choosing a modifier), then carries on with its next step.
+- Colors: the hero's range a faint red, an enemy's attack area a deeper red (darker
+  without moving), and its moves an orange outline. Checked in screenshots of every
+  step order, then made stronger so the two reds stand apart.
+
+### Choices made while building undo
+Kris has not ruled on these, so they can change.
+- Undo steps last for the hero's turn only. The end of the turn clears them.
+- Leaving the prep room by its door cannot be undone, since the door is one-way.
+- Just opening a prep room object's window, or a loot window, clears the steps.
+  Looking at a sack already opened clears them too.
+- An attack used only for its shield or heal, with no target, draws nothing, so it
+  can be undone.
+- The rule is `undoKind` in [game.ts](../src/engine/game.ts): any action that moves the
+  random number generator or draws a modifier is locked automatically, so new random
+  effects are covered without listing them.
 
 ### Choices made while building items
 Kris has not ruled on these, so they can change.
@@ -674,6 +758,9 @@ one chest had it swapping them forever.
     placeholders (see "Choices made while building levels").
 
 ## Proposed
+- Area attacks (hex shapes, as in Gloomhaven and Frosthaven). The hover would shade
+  every hex the shape could cover, in any turn of the shape, from every hex the
+  enemy could be on at that step.
 - Extraction point every 3 floors, at about 8 turns per floor. (Floor 1 currently
   takes about 13.)
 - Running out of cards fails the run. (Built this way.)

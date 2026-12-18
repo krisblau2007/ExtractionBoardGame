@@ -1,5 +1,5 @@
 import { ENEMIES, RULES } from './data';
-import { between, distance, key, neighbors, same, type Hex } from './hex';
+import { between, distance, key, neighbors, parseKey, same, type Hex } from './hex';
 import type { GameState, Unit } from './types';
 
 export const tileAt = (s: GameState, h: Hex) => {
@@ -110,15 +110,76 @@ export function heroReach(s: GameState, left: number, jump: boolean): Map<string
   return out;
 }
 
-/** Where an enemy walks this turn: towards the nearest hex it can attack from. Empty if it stays put. */
-export function enemyPath(s: GameState, e: Unit, move: number): Hex[] {
-  const range = ENEMIES[e.type].range;
+/** What it costs an enemy to enter a hex. Enemies never walk into traps, closed doors or the hero. */
+const enemyCost = (s: GameState) => (h: Hex) => {
+  const t = tileAt(s, h);
+  if (!t || same(h, s.hero.at) || t.kind === 'trap' || (t.kind === 'door' && !t.open)) return Infinity;
+  return terrainCost(t.kind);
+};
+/** Whether an enemy may stop here: not on another enemy. It may pass through them. */
+const freeFor = (s: GameState, e: Unit) => (h: Hex) => !s.enemies.some((o) => o.id !== e.id && same(o.at, h));
+
+interface TrapStep { at: Hex; cost: number; traps: number; prev: TrapStep | null }
+
+/**
+ * Every way an enemy could walk with this move when it is willing to cross traps: for each hex and movement
+ * spent, the route through the fewest traps.
+ */
+function trapRoutes(s: GameState, e: Unit, move: number): TrapStep[] {
   const cost = (h: Hex) => {
     const t = tileAt(s, h);
-    if (!t || same(h, s.hero.at) || t.kind === 'trap' || (t.kind === 'door' && !t.open)) return Infinity;
-    return terrainCost(t.kind);
+    if (!t || same(h, s.hero.at) || (t.kind === 'door' && !t.open)) return Infinity;
+    return t.kind === 'trap' ? 1 : terrainCost(t.kind);
   };
-  const free = (h: Hex) => !s.enemies.some((o) => o.id !== e.id && same(o.at, h));
+  const byCost: TrapStep[][] = Array.from({ length: move + 1 }, () => []);
+  const fewest = new Map<string, number>();
+  byCost[0].push({ at: e.at, cost: 0, traps: 0, prev: null });
+  for (let c = 0; c <= move; c++) {
+    for (const step of byCost[c]) {
+      for (const at of neighbors(step.at)) {
+        const next = c + cost(at);
+        if (next > move) continue;
+        const traps = step.traps + (tileAt(s, at)!.kind === 'trap' ? 1 : 0);
+        const id = `${key(at)}|${next}`;
+        if ((fewest.get(id) ?? Infinity) <= traps) continue;
+        fewest.set(id, traps);
+        byCost[next].push({ at, cost: next, traps, prev: step });
+      }
+    }
+  }
+  return byCost.flat();
+}
+
+const trapPath = (step: TrapStep) => {
+  const out: Hex[] = [];
+  for (let t: TrapStep | null = step; t?.prev; t = t.prev) out.unshift(t.at);
+  return out;
+};
+
+/** Every hex an enemy could stop on with this move, its own included, also across traps. */
+export function enemyReach(s: GameState, e: Unit, move: number): Hex[] {
+  const seen = new Map<string, Hex>();
+  for (const step of trapRoutes(s, e, move)) seen.set(key(step.at), step.at);
+  return [...seen.values()].filter(freeFor(s, e));
+}
+
+/** Hexes the hero could stand on that an attack of this range from `from` would reach. */
+export function hexesInRange(s: GameState, from: Hex, range: number): string[] {
+  return Object.keys(s.tiles).filter((k) => {
+    const h = parseKey(k);
+    const t = tileAt(s, h);
+    return t && !blocks(t.kind) && !same(h, from) && inReach(s, from, h, range);
+  });
+}
+
+/**
+ * Where an enemy walks this turn: towards the nearest hex it can attack from. Empty if it stays put. It avoids
+ * traps, unless crossing them is the only way it can attack this turn (`attacks`): then it takes the route
+ * through the fewest traps, and the shortest of those.
+ */
+export function enemyPath(s: GameState, e: Unit, move: number, range = ENEMIES[e.type].range, attacks = true): Hex[] {
+  const cost = enemyCost(s);
+  const free = freeFor(s, e);
   const canAttackFrom = (h: Hex) => free(h) && inReach(s, h, s.hero.at, range);
   // Ranged enemies step out of melee if they can; otherwise an enemy in reach stays.
   const cramped = range > 1 && distance(e.at, s.hero.at) === 1;
@@ -128,13 +189,26 @@ export function enemyPath(s: GameState, e: Unit, move: number): Hex[] {
   const spots = reach.filter((st) => canAttackFrom(st.at) && (range === 1 || distance(st.at, s.hero.at) > 1));
   if (spots.length) return pathOf(spots.reduce((a, b) => (b.cost < a.cost ? b : a)));
   if (cramped) return [];
+  if (attacks) {
+    const risky = trapRoutes(s, e, move).filter((st) => canAttackFrom(st.at) && (range === 1 || distance(st.at, s.hero.at) > 1));
+    if (risky.length) return trapPath(risky.reduce((a, b) => (b.traps < a.traps || (b.traps === a.traps && b.cost < a.cost) ? b : a)));
+  }
 
-  const everywhere = [...routes([e.at], cost).values()];
-  let goals = everywhere.filter((st) => canAttackFrom(st.at)).map((st) => st.at);
-  // All attack spots taken: queue up behind the others.
-  if (!goals.length) goals = everywhere.filter((st) => inReach(s, st.at, s.hero.at, range)).map((st) => st.at);
+  // Out of reach this turn: close in, never onto a trap. When traps block every way, it still comes as close as it
+  // can, judging the distance as if it could cross them later.
+  const across = (h: Hex) => (tileAt(s, h)?.kind === 'trap' ? 1 : cost(h));
+  let plan = cost;
+  let goals: Hex[] = [];
+  for (const c of [cost, across]) {
+    const everywhere = [...routes([e.at], c).values()];
+    goals = everywhere.filter((st) => canAttackFrom(st.at)).map((st) => st.at);
+    // All attack spots taken: queue up behind the others.
+    if (!goals.length) goals = everywhere.filter((st) => inReach(s, st.at, s.hero.at, range)).map((st) => st.at);
+    plan = c;
+    if (goals.length) break;
+  }
   if (!goals.length) return [];
-  const toGoal = routes(goals, cost);
+  const toGoal = routes(goals, plan);
   const left = (h: Hex) => toGoal.get(key(h))?.cost ?? Infinity;
   const best = reach.reduce((a, b) => (left(b.at) < left(a.at) ? b : a));
   return left(best.at) < left(e.at) ? pathOf(best) : [];
