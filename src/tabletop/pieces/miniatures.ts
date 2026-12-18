@@ -36,7 +36,7 @@ export function makeFigure(type: string): Figure {
   const slots: Figure['slots'] = {};
   const M = (c: number, x?: THREE.MeshStandardMaterialParameters) => makeMat(mats, c, x);
 
-  // The base every miniature stands on, with a rim in its side's colour.
+  // The base every miniature stands on, with a rim in its side's color.
   const team = type === 'hero' ? COLORS.move : COLORS.trap;
   add(body, new THREE.CylinderGeometry(0.4, 0.43, 0.08, 28), M(0x1c2326), 0, 0.04, 0);
   add(body, new THREE.TorusGeometry(0.415, 0.028, 6, 32), M(team, { emissive: team, emissiveIntensity: 0.35 }), 0, 0.07, 0).rotation.x = Math.PI / 2;
@@ -121,7 +121,7 @@ export function rareLook(inv: Profile) {
   return look;
 }
 
-/** Epic and legendary gear changes the colour of the part of the hero it is worn on. */
+/** Epic and legendary gear changes the color of the part of the hero it is worn on. */
 export function dressHero(f: Figure, inv: Profile) {
   const look = rareLook(inv);
   for (const slot of SHOWN_SLOTS) {

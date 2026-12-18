@@ -1,7 +1,7 @@
 # Model design
 
-Notes on 3D models: where to find free ones, what their licences allow, and how to fit
-them to this game. Researched 17 December 2026. Licences change, so check each asset's
+Notes on 3D models: where to find free ones, what their licenses allow, and how to fit
+them to this game. Researched 17 December 2026. Licenses change, so check each asset's
 own page on the day it is downloaded.
 
 ## What this means for the art style
@@ -11,17 +11,17 @@ style, models from several sources can be mixed and still look like one game. A
 realistic style would mean paying for models or making them.
 
 Suggested direction (not decided): low-poly, with a slightly chunky "painted miniature"
-look, a small shared colour palette, and figures standing on bases. Free packs are a
+look, a small shared color palette, and figures standing on bases. Free packs are a
 starting point to modify, not the final look. Every character must still pass the IP
 check below.
 
-## Licences in short
+## Licenses in short
 
-| Licence | Use in the game | Change it | Credit needed | Notes |
+| License | Use in the game | Change it | Credit needed | Notes |
 |---|---|---|---|---|
 | CC0 | Yes, also if sold | Yes | No | The safest choice. |
 | CC BY | Yes, also if sold | Yes | **Yes** | Credit the author and the source in the game's credits. |
-| CC BY-SA | Yes | Yes | Yes | Changed versions must carry the same licence. **Avoid**: it can spread to our own work. |
+| CC BY-SA | Yes | Yes | Yes | Changed versions must carry the same license. **Avoid**: it can spread to our own work. |
 | CC BY-ND | Yes | **No** | Yes | **Avoid**: no changes allowed, and we want to change things. |
 | CC BY-NC | **No, if the game ever earns money** | Yes | Yes | **Avoid**: it rules out selling the game later. |
 | Store or "royalty free" | Usually yes | Usually yes | Usually no | Read each store's terms. Usually forbids passing the raw files on. |
@@ -29,7 +29,7 @@ check below.
 Rules for this project:
 - Prefer CC0. CC BY is fine if it is recorded in the asset log below.
 - Never use NC, ND or SA assets, even as placeholders, since placeholders tend to stay.
-- Keep the downloaded licence file next to each asset.
+- Keep the downloaded license file next to each asset.
 
 ## Free and paid versions of free packs
 
@@ -39,7 +39,7 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
   files (such as `.blend`), with the full rig and the controls for posing and
   animating. Some also add extra engine-ready exports.
 - **The free version is enough for almost all edits.** Blender opens FBX, OBJ and glTF
-  files, so shapes, colours and textures can all be changed, parts added or
+  files, so shapes, colors and textures can all be changed, parts added or
   removed, models combined, and the result exported again.
 - **Editing is allowed either way.** CC0 covers the free download too. Paying is
   about convenience, not permission.
@@ -57,7 +57,7 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 - **Dungeon Remastered**: over 200 stylised dungeon pieces and props. Walls, floors,
   chests, barrels, doors. Could replace our placeholder walls, doors and loot.
 - **Character Pack: Adventurers**: 4 textured, rigged and animated characters. A base
-  for the hero to change (body, armour pieces, salvage-tech additions).
+  for the hero to change (body, armor pieces, salvage-tech additions).
 - **Medieval Hexagon**: over 200 stylised hex tiles, buildings and props. Its hex
   tiles may suit our board directly. The hexagon part was remastered into a newer
   version; use that one.
@@ -72,7 +72,7 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 - **Sci-Fi Essentials Kit**: animated robot enemies, guns and crates. A start for
   the "futuristic" half: husks, automatons and salvage.
 - **Modular Sci-Fi MegaKit**: over 270 modular pieces for sci-fi rooms.
-- Check the licence on each pack's own page; most are CC0, but not every listing
+- Check the license on each pack's own page; most are CC0, but not every listing
   says so.
 
 ### Kenney: CC0
@@ -81,10 +81,10 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 - **Mini Dungeon**: 20 small dungeon models. Check which file formats it comes in.
 - Kenney's style is the simplest of the three and may look too plain next to KayKit.
 
-### Poly Pizza: mixed licences
+### Poly Pizza: mixed licenses
 <https://poly.pizza>
 - Over 7,000 low-poly models from many authors. A search engine more than a pack.
-- **The licence differs per model** (CC0 or CC BY). Check every one and log CC BY
+- **The license differs per model** (CC0 or CC BY). Check every one and log CC BY
   credits.
 
 ### Poly Haven: CC0
@@ -93,9 +93,9 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 - Realistic, so its models will not match a low-poly style. Its HDRIs are still useful
   for board lighting, and its textures for stone or metal surfaces.
 
-### Sketchfab: mixed licences
+### Sketchfab: mixed licenses
 <https://sketchfab.com>
-- Huge. Search with "Downloadable" turned on and filter by licence.
+- Huge. Search with "Downloadable" turned on and filter by license.
 - Many models are CC BY (credit needed), and some are NC, ND or SA (avoid).
 - Quality and style vary widely. Good for one-off props, poor for a matching set.
 
@@ -114,7 +114,7 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 - Fast for rough shapes, but output often needs cleanup before it works as a game
   asset: messy geometry, no rig, uneven style.
 - **Meshy free plan**: CC BY 4.0, commercial use with credit to Meshy. Paid plans give
-  a private licence with no credit needed.
+  a private license with no credit needed.
 - **Tripo free plan**: sources disagree on whether commercial use is allowed, and
   Tripo says its own pages are not fully consistent. Treat it as placeholder-only
   unless a paid plan is used.
@@ -127,9 +127,9 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 
 - **Format:** glTF (`.glb`). Three.js loads it directly with `GLTFLoader`. Every source
   above offers it, or Blender can convert to it.
-- **Tool:** Blender (free) for changing, combining and recolouring models.
+- **Tool:** Blender (free) for changing, combining and recoloring models.
 - **Size and direction:** about 1 unit tall before the board's `MINI_SCALE`, feet at
-  the origin, facing +Z. Hexes are 1 unit from centre to corner.
+  the origin, facing +Z. Hexes are 1 unit from center to corner.
 - **Budget:** keep each miniature small (low-poly, one material where possible) so a
   full board stays fast in a browser and on weaker laptops. Compress files with
   Draco or meshopt when there are many.
@@ -139,9 +139,9 @@ Many CC0 creators (Quaternius, KayKit and others) offer a free version and a pai
 - **Gear on the hero:** name meshes or bones by equipment slot (`helmet`, `body`,
   `boots`, `hand-1`, `hand-2`, `amulet`). Today's rare-gear tint looks for those
   parts, and later the slots can hold real item models.
-- **One palette:** many low-poly packs colour models from a small texture of colour
+- **One palette:** many low-poly packs color models from a small texture of color
   swatches. Swapping in our own palette texture makes models from different packs
-  match. Check how each pack is coloured before relying on this.
+  match. Check how each pack is colored before relying on this.
 
 ## IP check for every character and model
 
@@ -154,10 +154,10 @@ source dominates.
 
 ## Asset log
 
-Every third-party asset in the game, so credits and licences can be checked at any
+Every third-party asset in the game, so credits and licenses can be checked at any
 time.
 
-| Asset | Source and link | Author | Licence | Changed? | Used for |
+| Asset | Source and link | Author | License | Changed? | Used for |
 |---|---|---|---|---|---|
 | (none yet) | | | | | |
 
@@ -177,9 +177,9 @@ time.
   [Kenney Mini Dungeon](https://www.kenney.nl/assets/mini-dungeon)
 - [Poly Pizza fact sheet](https://poly.pizza/docs/press)
 - [Poly Haven FAQ](https://polyhaven.com/faq)
-- [Sketchfab licence filters](https://sketchfab.com/blogs/community/refine-downloadable-model-searches-with-new-license-filters),
-  [Introduction to Creative Commons licences](https://sketchfab.com/blogs/community/an-introduction-to-creative-commons-licenses)
+- [Sketchfab license filters](https://sketchfab.com/blogs/community/refine-downloadable-model-searches-with-new-license-filters),
+  [Introduction to Creative Commons licenses](https://sketchfab.com/blogs/community/an-introduction-to-creative-commons-licenses)
 - [Mixamo FAQ thread on Adobe's forum](https://community.adobe.com/t5/mixamo-discussions/mixamo-faq-licensing-royalties-ownership-eula-and-tos/td-p/13234775)
-- [Meshy pricing and licences](https://docs.meshy.ai/en/webapp/pricing),
+- [Meshy pricing and licenses](https://docs.meshy.ai/en/webapp/pricing),
   [Tripo on AI model licensing](https://www.tripo3d.ai/blog/commercial-use-ai-3d-models)
 - [Steam's AI disclosure changes (PC Gamer)](https://www.pcgamer.com/software/ai/steam-updates-ai-disclosure-form-to-specify-that-its-focused-on-ai-generated-content-that-is-consumed-by-players-not-efficiency-tools-used-behind-the-scenes/)

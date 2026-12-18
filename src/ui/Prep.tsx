@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CARDS, REWARDS } from '../engine/data';
+import { CARDS, HERO, REWARDS } from '../engine/data';
 import { coins as coinsOf, menderPrice } from '../engine/game';
 import { dropName, priceOf } from '../engine/loot';
 import { GEAR } from '../engine/stash';
@@ -7,7 +7,7 @@ import type { Action, GameState, ObjectKind, PrepObject } from '../engine/types'
 import { CardFace } from './CardFace';
 
 export const OBJECTS: Record<ObjectKind, { name: string; use: string; about: string }> = {
-  chest: { name: 'Chest', use: 'Open chest', about: 'Holds random loot: items, cards and coins.' },
+  rewardChest: { name: 'Reward chest', use: 'Open chest', about: 'Holds random loot: items, cards and coins.' },
   shop: { name: 'Shop', use: 'Visit shop', about: 'Sells items for coins.' },
   shrine: { name: 'Healing shrine', use: 'Use shrine', about: 'Heals you and restores a lost card for free, once.' },
   mender: { name: 'Mender', use: 'Visit mender', about: 'Sells healing and lost cards. Prices rise with every purchase.' },
@@ -88,6 +88,29 @@ export function ConfirmLeave({ reward, onYes, onClose }: { reward: ObjectKind; o
       <div className="buttons">
         <button autoFocus onClick={onClose}>Stay</button>
         <button className="exit" onClick={onYes}>Leave anyway</button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Asks before a rest starts: a short rest cannot be taken back once its card is drawn, and a long rest takes the round. */
+export function ConfirmRest({ kind, heal, onYes, onClose }: { kind: 'short' | 'long'; heal: number; onYes: () => void; onClose: () => void }) {
+  return (
+    <Modal title={kind === 'short' ? 'Take a short rest?' : 'Take a long rest?'} onClose={onClose}>
+      {kind === 'short' ? (
+        <>
+          <p>A random discarded card is drawn to be lost, and the others return to your hand. It does not use your turn.</p>
+          <p>You see the card before it is lost. You may redraw for 1 health, then 2, then 3, and so on, but once the card is drawn the rest cannot be cancelled.</p>
+        </>
+      ) : (
+        <>
+          <p>This uses your turn, at initiative {HERO.longRestInitiative}: the enemies act first.</p>
+          <p>On your turn you are cleansed of debuffs, heal {heal}, and refresh spent items. Then you choose a discarded card to lose, and the others return to your hand.</p>
+        </>
+      )}
+      <div className="buttons">
+        <button autoFocus onClick={onClose}>Cancel</button>
+        <button className="exit" onClick={onYes}>{kind === 'short' ? 'Short rest' : 'Long rest'}</button>
       </div>
     </Modal>
   );

@@ -6,6 +6,7 @@ import { rarityOf } from '../src/engine/loot';
 import { GEAR, itemValue, vendorValue, type Thing } from '../src/engine/stash';
 import type { GameState } from '../src/engine/types';
 import { playRun } from './bot';
+import { poolTable } from './poolstats';
 
 /**
  * The loot bot grabs everything it can before leaving. `npm run loot-report` plays many runs with it and
@@ -57,7 +58,7 @@ describe('the loot bot', () => {
       `# Loot report`,
       ``,
       `${runs} runs by the loot bot (seeds 1 to ${runs}), with the loot rules as of ${new Date().toISOString().slice(0, 10)}.`,
-      `It explores every room, empties every sack, cache and chest it can, equips what it finds,`,
+      `It explores every room, empties every sack, supply chest and reward chest it can, equips what it finds,`,
       `swaps cheap loot for better, and buys the most valuable item it can afford.`,
       `"Value" is what the stash vendor pays, with coins at face value.`,
       ``,
@@ -71,6 +72,12 @@ describe('the loot bot', () => {
       `| Average coins | ${avg(out.map((r) => r.coins))} | ${avg(rows.map((r) => r.coins))} |`,
       `| Average items | ${avg(out.map((r) => r.items.length))} | ${avg(rows.map((r) => r.items.length))} |`,
       `| Average rounds | ${avg(out.map((r) => r.rounds))} | ${avg(rows.map((r) => r.rounds))} |`,
+      ``,
+      `## Loot pools`,
+      ``,
+      `Each pool in lootpools.json rolled 20,000 times. Values are what the stash vendor pays, coins at face value.`,
+      ``,
+      ...poolTable(),
       ``,
       `## Items by rarity (all runs)`,
       ``,

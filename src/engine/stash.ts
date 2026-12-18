@@ -5,7 +5,7 @@ import { CARDS, HERO, RULES } from './data';
 /** The outpost side of the game: the stash, what the hero wears and the cards they own. Pure data, so it can be saved as JSON. */
 
 export type GearKind =
-  | 'deckbox' | 'backpack' | 'belt' | 'weapon' | 'shield' | 'held' | 'helmet' | 'body-armour' | 'boots' | 'ring' | 'amulet'
+  | 'deckbox' | 'backpack' | 'belt' | 'weapon' | 'shield' | 'held' | 'helmet' | 'body-armor' | 'boots' | 'ring' | 'amulet'
   | 'consumable' | 'trinket' | 'sleeve' | 'coins' | 'card';
 export type Rarity = 'common' | 'uncommon' | 'rare' | 'epic' | 'legendary';
 /** What equipped gear adds to the hero. */
@@ -76,13 +76,15 @@ export const POCKETS = 2;
 export const POCKET_SIZE = { w: 1, h: 2 };
 /** Most class cards that can be taken into the dungeon. */
 export const CLASS_CARD_LIMIT = HERO.classCardLimit;
+export const MAX_LEVEL = HERO.maxLevel;
+const LEVEL_CARDS: Record<string, string[]> = HERO.levelCards;
 
 /** Equipment slots and the kinds of item each one takes. */
 export const SLOTS = {
   helmet: { name: 'Helmet', takes: ['helmet'] },
   amulet: { name: 'Amulet', takes: ['amulet'] },
   'hand-1': { name: 'Hand', takes: ['weapon', 'shield', 'held'] },
-  body: { name: 'Body armour', takes: ['body-armour'] },
+  body: { name: 'Body armor', takes: ['body-armor'] },
   'hand-2': { name: 'Hand', takes: ['weapon', 'shield', 'held'] },
   'ring-1': { name: 'Ring', takes: ['ring'] },
   'ring-2': { name: 'Ring', takes: ['ring'] },
@@ -121,6 +123,8 @@ export interface Profile {
   classCards: string[];
   /** Class cards chosen to fill the equipped deckbox. */
   chosen: string[];
+  /** The character's level. Each level unlocks its class cards, and adds a deckbox slot for higher level class cards. */
+  level: number;
   /** During a run: what the hero carries, without the stash, which cannot be reached. */
   run?: boolean;
   /** Grids other than the stash, pockets and backpacks, such as loot containers during a run, with their sizes. */
@@ -128,7 +132,7 @@ export interface Profile {
 }
 
 export function newProfile(): Profile {
-  const p: Profile = { version: 1, next: 1, things: [], classCards: [...HERO.deck], chosen: [...HERO.deck] };
+  const p: Profile = { version: 1, next: 1, things: [], classCards: [...HERO.deck], chosen: [...HERO.deck], level: 1 };
   create(p, 'starter-deckbox', { slot: 'deckbox' });
   return p;
 }
@@ -155,6 +159,8 @@ export function create(p: Profile, gear: string, at: Where, extra: Partial<Thing
 /** Moves items that no longer fit where they are, such as after pockets changed size, into free stash space. */
 export function repair(prev: Profile): Profile {
   const p = structuredClone(prev);
+  // Saves from before levels.
+  p.level ??= 1;
   for (const t of p.things) {
     if (!('grid' in t.at) || !roomAt(p, t.gear, t.at, t.uid)) continue;
     const spot = findSpace(p, t.gear, 'stash', t.uid);
@@ -444,7 +450,59 @@ export function whyNotChoose(p: Profile, card: string): string | null {
   if (p.chosen.includes(card)) return null;
   if (p.chosen.length >= CLASS_CARD_LIMIT) return `You can take at most ${CLASS_CARD_LIMIT} class cards.`;
   if (deck(p).length >= capacity(p)) return 'The deckbox is full.';
+  const n = cardLevel(card);
+  if (n > p.level) return `That card needs level ${n}. You are level ${p.level}.`;
+  if (!tiersFit(p.level, [...p.chosen, card])) {
+    return `Your deckbox has no slot left for a level ${n} card. Take out a class card of level ${n} or higher first.`;
+  }
   return null;
+}
+
+// ---- Levels -----------------------------------------------------------------
+
+/** The level of a class card. Cards without one are level 1. Found cards have no level limit. */
+export const cardLevel = (card: string) => CARDS[card]?.level ?? 1;
+
+/**
+ * The highest class card level each deckbox slot takes, from the top: at level 3, one slot for level 3 or less,
+ * one for level 2 or less, and the rest level 1. Found cards go in any slot.
+ */
+export function slotTiers(level: number, capacity: number): number[] {
+  return Array.from({ length: capacity }, (_, i) => Math.max(1, level - i));
+}
+
+/** Whether these class cards fit a character of this level: the n-th highest no higher than the n-th slot takes. */
+export function tiersFit(level: number, cards: string[]): boolean {
+  return cards.map(cardLevel).sort((a, b) => b - a).every((n, i) => n <= Math.max(1, level - i));
+}
+
+export interface BoxSlot { tier: number; card?: string; found?: Thing }
+
+/**
+ * The equipped deckbox's slots, sorted for the player: each class card, highest level first, in the lowest slot
+ * that takes it, then found cards in the lowest slots left. What stays empty shows what can still go in.
+ */
+export function deckboxSlots(p: Profile): BoxSlot[] {
+  const slots: BoxSlot[] = slotTiers(p.level, capacity(p)).map((tier) => ({ tier }));
+  const free = (n: number) => slots.findLast((s) => !s.card && !s.found && s.tier >= n);
+  for (const card of [...p.chosen].sort((a, b) => cardLevel(b) - cardLevel(a))) {
+    const s = free(cardLevel(card));
+    if (s) s.card = card;
+  }
+  for (const t of inBox(p, inSlot(p, 'deckbox')!.uid)) {
+    const s = free(1);
+    if (s) s.found = t;
+  }
+  return slots;
+}
+
+/** Raises the character a level and unlocks that level's class cards. For testing, until there is experience. */
+export function gainLevel(prev: Profile): Profile {
+  if (prev.level >= MAX_LEVEL) throw new Error(`Level ${MAX_LEVEL} is the highest level for now.`);
+  const p = structuredClone(prev);
+  p.level++;
+  for (const card of LEVEL_CARDS[p.level] ?? []) if (!p.classCards.includes(card)) p.classCards.push(card);
+  return p;
 }
 
 /** Adds a class card to the deckbox, or takes it out. */
@@ -463,7 +521,7 @@ export function toggleClassCard(prev: Profile, card: string): Profile {
 /** A short description of a card, for tooltips. */
 const KIND_NAMES: Record<GearKind, string> = {
   deckbox: 'Deckbox', backpack: 'Backpack', weapon: 'One-handed weapon', shield: 'Shield (one hand)', held: 'Held item (one hand)',
-  helmet: 'Helmet', 'body-armour': 'Body armour', boots: 'Boots', ring: 'Ring', amulet: 'Amulet', sleeve: 'Sleeve', coins: 'Coins', card: 'Found card',
+  helmet: 'Helmet', 'body-armor': 'Body armor', boots: 'Boots', ring: 'Ring', amulet: 'Amulet', sleeve: 'Sleeve', coins: 'Coins', card: 'Found card',
   belt: 'Belt', consumable: 'Consumable (used from a belt)', trinket: 'Trinket (sell it)',
 };
 

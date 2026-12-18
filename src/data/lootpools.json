@@ -1,77 +1,48 @@
 {
   "husk": {
-    "coinsMin": 0, "coinsMax": 3, "dropsMin": 0, "dropsMax": 1, "rarityBonus": 0,
-    "loot": [
-      { "itemKind": "weapon", "likeliness": 1 },
-      { "itemKind": "held", "likeliness": 1 },
-      { "itemKind": "helmet", "likeliness": 1 },
-      { "itemKind": "boots", "likeliness": 1 },
-      { "itemKind": "ring", "likeliness": 1 },
-      { "itemKind": "backpack", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "consumable", "likeliness": 1 },
-      { "itemKind": "trinket", "likeliness": 1 }
+    "coinsMin": 0, "coinsMax": 3, "rarityBonus": 0,
+    "slots": [
+      { "name": "drop", "chance": 0.5,
+        "kinds": { "weapon": 0.12, "held": 0.11, "helmet": 0.11, "boots": 0.11, "ring": 0.11, "backpack": 0.11, "sleeve": 0.11, "consumable": 0.11, "trinket": 0.11 } }
     ],
     "cards": []
   },
   "arbalist": {
-    "coinsMin": 1, "coinsMax": 4, "dropsMin": 0, "dropsMax": 1, "rarityBonus": 0,
-    "loot": [
-      { "itemKind": "shield", "likeliness": 1 },
-      { "itemKind": "body-armour", "likeliness": 1 },
-      { "itemKind": "boots", "likeliness": 1 },
-      { "itemKind": "ring", "likeliness": 1 },
-      { "itemKind": "held", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "card", "likeliness": 1 },
-      { "itemKind": "consumable", "likeliness": 1 },
-      { "itemKind": "trinket", "likeliness": 1 }
+    "coinsMin": 1, "coinsMax": 4, "rarityBonus": 0,
+    "slots": [
+      { "name": "drop", "chance": 0.5,
+        "kinds": { "shield": 0.12, "body-armor": 0.11, "boots": 0.11, "ring": 0.11, "held": 0.11, "sleeve": 0.11, "card": 0.11, "consumable": 0.11, "trinket": 0.11 } }
     ],
     "cards": ["stalwart-stance", "reckless-charge"]
   },
-  "cache": {
-    "coinsMin": 3, "coinsMax": 6, "dropsMin": 0, "dropsMax": 1, "rarityBonus": 0,
-    "loot": [
-      { "itemKind": "ring", "likeliness": 1 },
-      { "itemKind": "held", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "belt", "likeliness": 1 },
-      { "itemKind": "consumable", "likeliness": 1 },
-      { "itemKind": "trinket", "likeliness": 1 }
+  "chest": {
+    "coinsMin": 4, "coinsMax": 8, "rarityBonus": 0.35,
+    "slots": [
+      { "name": "gear", "chance": 1,
+        "kinds": { "weapon": 0.15, "body-armor": 0.15, "helmet": 0.12, "boots": 0.12, "held": 0.12, "belt": 0.12, "backpack": 0.12, "amulet": 0.05, "ring": 0.05 } },
+      { "name": "trinket", "chance": 0.5,
+        "kinds": { "trinket": 0.7, "consumable": 0.1, "card": 0.05, "sleeve": 0.05, "ring": 0.05, "amulet": 0.05 } }
     ],
-    "cards": []
+    "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
   },
-  "prep-chest": {
-    "coinsMin": 4, "coinsMax": 10, "dropsMin": 1, "dropsMax": 2, "rarityBonus": 1,
-    "loot": [
-      { "itemKind": "weapon", "likeliness": 1 },
-      { "itemKind": "body-armour", "likeliness": 1 },
-      { "itemKind": "boots", "likeliness": 1 },
-      { "itemKind": "held", "likeliness": 1 },
-      { "itemKind": "amulet", "likeliness": 1 },
-      { "itemKind": "backpack", "likeliness": 1 },
-      { "itemKind": "deckbox", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "card", "likeliness": 1 },
-      { "itemKind": "belt", "likeliness": 1 },
-      { "itemKind": "consumable", "likeliness": 1 },
-      { "itemKind": "trinket", "likeliness": 1 }
+  "reward-chest": {
+    "coinsMin": 6, "coinsMax": 12, "rarityBonus": 0.75,
+    "slots": [
+      { "name": "gear", "chance": 1,
+        "kinds": { "weapon": 0.15, "body-armor": 0.15, "boots": 0.12, "held": 0.12, "backpack": 0.12, "belt": 0.12, "deckbox": 0.12, "amulet": 0.1 } },
+      { "name": "trinket", "chance": 1,
+        "kinds": { "trinket": 0.7, "consumable": 0.1, "card": 0.1, "sleeve": 0.1 } },
+      { "name": "anything", "chance": 0.5,
+        "kinds": { "weapon": 0.08, "body-armor": 0.08, "boots": 0.08, "held": 0.08, "amulet": 0.08, "backpack": 0.08, "deckbox": 0.08, "belt": 0.08,
+                   "sleeve": 0.09, "card": 0.09, "consumable": 0.09, "trinket": 0.09 } }
     ],
     "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
   },
   "prep-shop": {
-    "coinsMin": 0, "coinsMax": 0, "dropsMin": 3, "dropsMax": 3, "rarityBonus": 0.5,
-    "loot": [
-      { "itemKind": "weapon", "likeliness": 1 },
-      { "itemKind": "body-armour", "likeliness": 1 },
-      { "itemKind": "boots", "likeliness": 1 },
-      { "itemKind": "held", "likeliness": 1 },
-      { "itemKind": "backpack", "likeliness": 1 },
-      { "itemKind": "deckbox", "likeliness": 1 },
-      { "itemKind": "sleeve", "likeliness": 1 },
-      { "itemKind": "card", "likeliness": 1 },
-      { "itemKind": "belt", "likeliness": 1 },
-      { "itemKind": "consumable", "likeliness": 1 }
+    "coinsMin": 0, "coinsMax": 0, "rarityBonus": 0.5,
+    "slots": [
+      { "name": "stock", "chance": 1, "count": 3,
+        "kinds": { "weapon": 0.1, "body-armor": 0.1, "boots": 0.1, "held": 0.1, "backpack": 0.1, "deckbox": 0.1, "sleeve": 0.1, "card": 0.1, "belt": 0.1, "consumable": 0.1 } }
     ],
     "cards": ["cinder-volley", "stalwart-stance", "reckless-charge", "siphon-blade"]
   }

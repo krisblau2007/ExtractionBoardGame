@@ -12,6 +12,6 @@
   },
   "trinketValue": 2,
   "shopMarkup": 2,
-  "lootGrids": { "sack": { "w": 5, "h": 5 }, "cache": { "w": 4, "h": 4 }, "chest": { "w": 6, "h": 6 } },
+  "lootGrids": { "sack": { "w": 5, "h": 5 }, "chest": { "w": 5, "h": 5 }, "rewardChest": { "w": 6, "h": 6 } },
   "modifierDeck": { "0": 6, "+1": 5, "-1": 5, "+2": 1, "-2": 1, "x2": 1, "miss": 1 }
 }

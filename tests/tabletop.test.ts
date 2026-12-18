@@ -25,14 +25,14 @@ describe('positions on the table', () => {
     }
   });
 
-  it('puts neighbouring hexes SQ3 apart, so walls halfway between sit on the edge', () => {
+  it('puts neighboring hexes SQ3 apart, so walls halfway between sit on the edge', () => {
     const h = { q: 2, r: 1 };
     for (const n of neighbors(h)) expect(toWorld(h).distanceTo(toWorld(n))).toBeCloseTo(SQ3);
   });
 });
 
 describe('doors', () => {
-  /** A door at 0,0 with every neighbour but `missing`. */
+  /** A door at 0,0 with every neighbor but `missing`. */
   function doorway(missing: Hex[]) {
     const door: Hex = { q: 0, r: 0 };
     const tiles: Record<string, Tile> = { [key(door)]: { kind: 'door', revealed: true } };
@@ -43,7 +43,7 @@ describe('doors', () => {
     return new THREE.Vector3(1, 0, 0).applyQuaternion(frame.quaternion);
   }
 
-  it('run along the wall, through the missing neighbours on each side', () => {
+  it('run along the wall, through the missing neighbors on each side', () => {
     const dirs = neighbors({ q: 0, r: 0 });
     for (let i = 0; i < 3; i++) {
       const along = doorway([dirs[i], dirs[i + 3]]);

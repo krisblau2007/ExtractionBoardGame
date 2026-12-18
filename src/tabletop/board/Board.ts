@@ -29,7 +29,7 @@ export class Board {
   private marks = new THREE.Group();
   private hoverRing = new THREE.Mesh(HOVER_RING, new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.55, depthWrite: false }));
   private beacons: THREE.Mesh[] = [];
-  /** Loot sacks and caches, by hex. */
+  /** Loot sacks and chests, by hex. */
   private loot = new Map<string, THREE.Group>();
   private sig = '';
 
@@ -42,7 +42,7 @@ export class Board {
   /** Rebuilds the tiles, walls, objects and loot when any of them changed. */
   show(s: GameState) {
     const revealed = Object.entries(s.tiles).filter(([, t]) => t.revealed);
-    const sacks = Object.values(s.containers).filter((c) => c.kind !== 'chest');
+    const sacks = Object.values(s.containers).filter((c) => c.kind !== 'rewardChest');
     const sig = JSON.stringify([revealed, s.objects && Object.entries(s.objects).map(([k, o]) => [k, o.kind, o.used]), sacks.map((c) => [c.at, c.kind])]);
     if (sig === this.sig) return;
     this.sig = sig;
@@ -59,7 +59,7 @@ export class Board {
     }
     this.loot.clear();
     for (const c of sacks) {
-      const sack = drawLoot(c.kind === 'cache');
+      const sack = drawLoot(c.kind === 'chest');
       this.ground.add(sack);
       this.loot.set(c.at, sack);
     }

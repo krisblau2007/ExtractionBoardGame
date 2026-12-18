@@ -4,7 +4,7 @@ import { newRun } from '../src/engine/game';
 import {
   addTestItems, applySleeve, DEBUG, bagGrid, CLASS_CARD_LIMIT, deck, findSpace, footprint, GEAR, inBox, inGrid, inSlot, move,
   closeSell, itemValue, newProfile, openSell, packForRun, removeSleeve, repair, sell, SELL_GRID, sellTotal, shopPrice, toggleClassCard,
-  vendorValue, whyNot, whyNotSell, type Profile, type Thing, type Where,
+  vendorValue, whyNot, whyNotSell, cardLevel, deckboxSlots, gainLevel, slotTiers, whyNotChoose, type Profile, type Thing, type Where,
 } from '../src/engine/stash';
 
 const find = (p: Profile, gear: string) => p.things.find((t) => t.gear === gear)!;
@@ -295,6 +295,94 @@ describe('deckboxes', () => {
     q.things.push({ uid: 'c1', gear: 'card', card: 'siphon-blade', at: { box: starter.uid } }, { uid: 'c2', gear: 'card', card: 'cinder-volley', at: { box: starter.uid } });
     const r = move(q, find(q, 'reinforced-deckbox').uid, { slot: 'deckbox' });
     expect(whyNot(r, starter.uid, { slot: 'deckbox' })).toMatch(/holds 8 cards/);
+  });
+});
+
+describe('levels', () => {
+  const [l2a, l2b] = HERO.levelCards['2'];
+  const [l3a, l3b] = HERO.levelCards['3'];
+  const level = (n: number) => {
+    let p = newProfile();
+    while (p.level < n) p = gainLevel(p);
+    return p;
+  };
+  /** A character of this level with only these class cards chosen. */
+  const choosing = (n: number, ...cards: string[]) => {
+    let p = level(n);
+    for (const c of HERO.deck) p = toggleClassCard(p, c);
+    for (const c of cards) p = toggleClassCard(p, c);
+    return p;
+  };
+  const labels = (p: Profile) => deckboxSlots(p).filter((s) => !s.card && !s.found).map((s) => s.tier);
+
+  it('start at level 1, with only level 1 cards', () => {
+    const p = newProfile();
+    expect(p.level).toBe(1);
+    expect(p.classCards).toEqual(HERO.deck);
+    expect(HERO.deck.every((c) => cardLevel(c) === 1)).toBe(true);
+  });
+
+  it('unlock both offered cards on each level, up to the highest', () => {
+    const p = level(3);
+    expect(p.classCards).toEqual([...HERO.deck, l2a, l2b, l3a, l3b]);
+    expect(() => gainLevel(p)).toThrow(/highest level/);
+  });
+
+  it('give one slot per level above 1, from the top', () => {
+    expect(slotTiers(1, 8)).toEqual([1, 1, 1, 1, 1, 1, 1, 1]);
+    expect(slotTiers(2, 8)).toEqual([2, 1, 1, 1, 1, 1, 1, 1]);
+    expect(slotTiers(3, 8)).toEqual([3, 2, 1, 1, 1, 1, 1, 1]);
+    expect(slotTiers(5, 4)).toEqual([5, 4, 3, 2]);
+  });
+
+  it('never allow two level 3 cards at level 3', () => {
+    const p = choosing(3, l3a);
+    expect(whyNotChoose(p, l3b)).toMatch(/no slot left for a level 3 card/);
+    expect(() => toggleClassCard(p, l3b)).toThrow();
+    // A level 2 card still fits.
+    expect(whyNotChoose(p, l2a)).toBeNull();
+  });
+
+  it('let a lower card use a higher slot', () => {
+    // Two level 2 cards at level 3: one in the "3 or less" slot, one in the "2 or less".
+    const p = choosing(3, l2a, l2b);
+    expect(labels(p)).toEqual([1, 1, 1, 1, 1, 1]);
+    expect(whyNotChoose(p, l3a)).toMatch(/no slot left for a level 3 card/);
+  });
+
+  it('let the player swap level cards whenever they like, at the stash', () => {
+    let p = choosing(3, l3a, l2a);
+    p = toggleClassCard(toggleClassCard(p, l3a), l3b);
+    p = toggleClassCard(toggleClassCard(p, l2a), l2b);
+    expect(p.chosen.sort()).toEqual([l2b, l3b].sort());
+  });
+
+  it('refuse cards above the character level', () => {
+    const p = { ...choosing(2), classCards: [...level(2).classCards, l3a] };
+    expect(whyNotChoose(p, l3a)).toMatch(/needs level 3/);
+  });
+
+  it('sort the deckbox so the empty slots show what can still go in', () => {
+    // Level 3, all seven level 1 cards: the top two slots are free, with one of them for found cards only.
+    expect(labels(level(3))).toEqual([3]);
+    // A level 2 card takes the "2 or less" slot, leaving "3 or less".
+    expect(labels(choosing(3, l2a))).toEqual([3, 1, 1, 1, 1, 1, 1]);
+    // A level 3 card takes the top slot.
+    expect(labels(choosing(3, l3a))).toEqual([2, 1, 1, 1, 1, 1, 1]);
+  });
+
+  it('put no level on found cards', () => {
+    // Seven level 1 class cards and a found card fill the "Lvl 3 or less" slot at level 3.
+    const p = level(3);
+    const box = inSlot(p, 'deckbox')!;
+    const q = { ...p, things: [...p.things, { uid: 'c1', gear: 'card', card: 'cinder-volley', at: { box: box.uid } }] };
+    expect(labels(q)).toEqual([]);
+    expect(deckboxSlots(q).find((s) => s.found)?.tier).toBe(3);
+  });
+
+  it('start old saves at level 1', () => {
+    const { level: _, ...old } = newProfile();
+    expect(repair(old as Profile).level).toBe(1);
   });
 });
 

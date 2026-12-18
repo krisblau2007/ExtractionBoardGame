@@ -15,7 +15,7 @@ const TABLE_TOP = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 export class TableCamera {
   readonly view = new THREE.PerspectiveCamera(FOV, 1, 0.5, 400);
   /** Called when the framed area changes, with its middle and its size from the middle to each side. */
-  onFramed: (centre: THREE.Vector3, size: number) => void = () => {};
+  onFramed: (center: THREE.Vector3, size: number) => void = () => {};
   /** The revealed part of the table: x0, x1, z0, z1. */
   private bounds: [number, number, number, number] | null = null;
   private sig = '';

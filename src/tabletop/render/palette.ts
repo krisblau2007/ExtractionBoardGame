@@ -1,8 +1,8 @@
 import type { Rarity } from '../../engine/stash';
 
 /**
- * Colours shared across the tabletop: the ground, highlights, team rims and glows.
- * The colours that belong to one miniature only stay with that miniature, in pieces/miniatures.ts.
+ * Colors shared across the tabletop: the ground, highlights, team rims and glows.
+ * The colors that belong to one miniature only stay with that miniature, in pieces/miniatures.ts.
  */
 export const COLORS = {
   floor: [0x34474d, 0x374b51, 0x31444a], edge: 0x172125, difficult: 0x3d4a3f, rock: 0x6f7f82, rockDark: 0x4d5b5e,
@@ -11,5 +11,5 @@ export const COLORS = {
   table: 0x17120e, hero: 0xe9dfc7, husk: 0xb4583a, arbalist: 0x8b7bb5, ink: 0x10181b, sack: 0xb08d5b, stone: 0x59686c,
 };
 
-/** Placeholder look for the rarest gear: the part of the miniature it covers takes the rarity's colour. */
+/** Placeholder look for the rarest gear: the part of the miniature it covers takes the rarity's color. */
 export const RARE_TINT: Partial<Record<Rarity, number>> = { epic: 0xb45fe0, legendary: 0xf0c04e };

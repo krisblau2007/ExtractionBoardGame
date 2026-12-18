@@ -10,7 +10,7 @@ import { add, SQ3, toWorld } from '../world';
  * positions here are relative to that hex.
  */
 
-/** Loot sacks and caches are modelled small, then scaled up so they are easy to spot. */
+/** Loot sacks and chests are modeled small, then scaled up so they are easy to spot. */
 const LOOT_SCALE = 1.7;
 /** A faint gold ring under loot, so it stands out from the floor. */
 const LOOT_RING = new THREE.RingGeometry(0.27, 0.32, 28).rotateX(-Math.PI / 2);
@@ -61,7 +61,7 @@ export function drawTile(g: THREE.Group, k: string, t: Tile, tiles: Record<strin
       add(g, GEO.box, MAT.stairs, 0, top + 0.005, -0.45 + i * 0.27 + 0.12, [1.2, 0.012, 0.03], false);
     }
   } else if (t.kind === 'door') {
-    // Doors sit in a wall, so they run along the line through the missing neighbours.
+    // Doors sit in a wall, so they run along the line through the missing neighbors.
     const door = new THREE.Group();
     door.rotation.y = -doorAxis(k, tiles);
     g.add(door);
@@ -78,7 +78,7 @@ export function drawTile(g: THREE.Group, k: string, t: Tile, tiles: Record<strin
   }
 }
 
-/** The world angle of the wall line through a door: the average direction of its missing neighbours. */
+/** The world angle of the wall line through a door: the average direction of its missing neighbors. */
 export function doorAxis(k: string, tiles: Record<string, Tile>) {
   const h = parseKey(k), p = toWorld(h);
   let c = 0, s = 0;
@@ -112,7 +112,7 @@ export function drawWalls(g: THREE.Group, h: Hex, tiles: Record<string, Tile>) {
 
 /** A prep room object: the reward chest, the shop, the shrine or the mender. */
 export function drawObject(g: THREE.Group, o: PrepObject) {
-  if (o.kind === 'chest') {
+  if (o.kind === 'rewardChest') {
     add(g, GEO.box, MAT.door, 0, 0.18, 0, [0.75, 0.36, 0.48]);
     for (const x of [-0.3, 0.3]) add(g, GEO.box, MAT.iron, x, 0.19, 0, [0.06, 0.38, 0.5]);
     if (o.used) {
@@ -145,14 +145,14 @@ export function drawObject(g: THREE.Group, o: PrepObject) {
   }
 }
 
-/** A loot sack, or a supply cache as a small crate, on a faint gold ring. Placed by the board, since it can move aside. */
-export function drawLoot(cache: boolean) {
+/** A loot sack, or a supply chest as a small crate, on a faint gold ring. Placed by the board, since it can move aside. */
+export function drawLoot(chest: boolean) {
   const g = new THREE.Group();
   g.scale.setScalar(LOOT_SCALE);
   const glow = new THREE.Mesh(LOOT_RING, LOOT_RING_MAT);
   glow.position.y = 0.012;
   g.add(glow);
-  if (cache) {
+  if (chest) {
     add(g, GEO.box, MAT.door, 0, 0.16, 0, [0.4, 0.32, 0.32]);
     add(g, GEO.box, MAT.doorDark, 0, 0.16, 0, [0.42, 0.06, 0.34]);
     add(g, GEO.coin, MAT.coin, 0, 0.33, 0);

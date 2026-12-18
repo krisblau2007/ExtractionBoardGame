@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { apply, canOpen, coins, lootGrid, newRun, openable } from '../src/engine/game';
 import { distance, key, parseKey } from '../src/engine/hex';
-import { itemsOfKind, LOOT, lootProblems, rarityOf, rollPool, type LootPool } from '../src/engine/loot';
+import { itemsOfKind, LOOT, lootProblems, rarityOf, rollPool, type LootPool, type LootSlot } from '../src/engine/loot';
 import { bagGrid, carryGrids, create, inBox, inGrid, inSlot, move, newProfile, packForRun, returnFromRun, stow, thing, type Profile, type Slot, type Where } from '../src/engine/stash';
 import type { Action, GameState, Unit } from '../src/engine/types';
 
@@ -26,19 +26,25 @@ const equip = (s: GameState, gear: string, slot: Slot) => create(s.inv, gear, { 
 const play = (s: GameState, card = 'rivet-lance') => apply(s, { type: 'playCard', card });
 const pocketed = (s: GameState) => carryGrids(s.inv).flatMap((g) => inGrid(s.inv, g));
 
-/** A pool's loot list, each kind with likeliness 1. */
-const kinds = (...k: string[]) => k.map((itemKind) => ({ itemKind, likeliness: 1 }));
+/** A slot holding something `chance` of the time, its kinds equally likely. */
+const slot = (chance: number, ...kinds: string[]): LootSlot => ({ name: kinds.join('+'), chance, kinds: Object.fromEntries(kinds.map((k) => [k, 1 / kinds.length])) });
 /** Swaps in a loot pool for one test. */
 const saved: Record<string, LootPool> = {};
 function setPool(id: string, pool: Partial<LootPool>) {
   saved[id] ??= LOOT[id];
-  LOOT[id] = { coinsMin: 0, coinsMax: 0, dropsMin: 0, dropsMax: 0, rarityBonus: 0, loot: [], cards: [], ...pool };
+  LOOT[id] = { coinsMin: 0, coinsMax: 0, rarityBonus: 0, slots: [], cards: [], ...pool };
 }
-afterEach(() => { for (const id of Object.keys(saved)) { LOOT[id] = saved[id]; delete saved[id]; } });
+afterEach(() => {
+  for (const id of Object.keys(saved)) {
+    if (saved[id]) LOOT[id] = saved[id];
+    else delete LOOT[id];
+    delete saved[id];
+  }
+});
 
 /** A husk with 1 health beside the hero, killed by the hero's attack. Its pool always drops 5 coins and a sleeve. */
 function killHusk(edit: (s: GameState) => void = () => {}): GameState {
-  setPool('husk', { coinsMin: 5, coinsMax: 5, dropsMin: 1, dropsMax: 1, loot: kinds('sleeve') });
+  setPool('husk', { coinsMin: 5, coinsMax: 5, slots: [slot(1, 'sleeve')] });
   const husk: Unit = { id: 'h1', type: 'husk', at: { q: 1, r: 0 }, hp: 1, maxHp: 1, effects: [] };
   let s = arena((a) => { a.enemies = [husk]; a.enemyDecks = { husk: [4, 4], arbalist: [0, 0] }; edit(a); });
   s = play(s);
@@ -47,15 +53,15 @@ function killHusk(edit: (s: GameState) => void = () => {}): GameState {
 }
 
 describe('loot pools', () => {
-  it('name only items, cards and pools that exist', () => {
+  it('name only items, cards and pools that exist, with chances that add up', () => {
     expect(lootProblems()).toEqual([]);
   });
 
-  it('roll coins and drops within their limits, in stacks of up to 99', () => {
-    setPool('test', { coinsMin: 150, coinsMax: 150, dropsMin: 2, dropsMax: 2, loot: kinds('sleeve') });
+  it('roll coins, then one drop per slot, with coins in stacks of up to 99', () => {
+    setPool('test', { coinsMin: 150, coinsMax: 150, slots: [slot(1, 'sleeve'), slot(1, 'sleeve')] });
     const drops = rollPool({ rng: 1 }, 'test');
     expect(drops).toEqual([{ gear: 'coins', count: 99 }, { gear: 'coins', count: 51 }, { gear: 'sleeve' }, { gear: 'sleeve' }]);
-    setPool('test', { coinsMin: 0, coinsMax: 3, dropsMin: 0, dropsMax: 1, loot: kinds('sleeve') });
+    setPool('test', { coinsMin: 0, coinsMax: 3, slots: [slot(0.5, 'sleeve')] });
     for (let seed = 1; seed < 60; seed++) {
       const d = rollPool({ rng: seed }, 'test');
       expect(d.filter((x) => x.gear !== 'coins').length).toBeLessThanOrEqual(1);
@@ -63,20 +69,38 @@ describe('loot pools', () => {
     }
   });
 
+  it('fill each slot as often as its chance', () => {
+    setPool('test', { slots: [slot(1, 'sleeve'), slot(0.5, 'sleeve')] });
+    const h = { rng: 11 };
+    const counts = Array.from({ length: 4000 }, () => rollPool(h, 'test').length);
+    expect(Math.min(...counts)).toBe(1);
+    expect(Math.max(...counts)).toBe(2);
+    expect(counts.filter((n) => n === 2).length / 4000).toBeCloseTo(0.5, 1);
+  });
+
+  it('try a slot count times, each try with its own chance', () => {
+    setPool('test', { slots: [{ ...slot(0.5, 'sleeve'), count: 4 }] });
+    const h = { rng: 5 };
+    const counts = Array.from({ length: 4000 }, () => rollPool(h, 'test').length);
+    expect(Math.min(...counts)).toBe(0);
+    expect(Math.max(...counts)).toBe(4);
+    // Four tries at a half: 2 on average, all four 1 time in 16.
+    expect(counts.reduce((n, c) => n + c, 0) / 4000).toBeCloseTo(2, 1);
+    expect(counts.filter((n) => n === 4).length / 4000).toBeCloseTo(1 / 16, 1);
+    expect(LOOT['prep-shop'].slots[0].count).toBe(3);
+  });
+
   it('roll any item of the kinds listed, including items added to gear.json later', () => {
     expect(itemsOfKind('weapon').sort()).toEqual(['honed-edge', 'shortsword', 'warmaul']);
     expect(itemsOfKind('deckbox')).not.toContain('starter-deckbox');
-    setPool('test', { dropsMin: 1, dropsMax: 1, loot: kinds('weapon') });
+    setPool('test', { slots: [slot(1, 'weapon')] });
     const seen = new Set<string>();
     for (let seed = 1; seed < 400; seed++) seen.add(rollPool({ rng: seed }, 'test')[0].gear);
     expect([...seen].sort()).toEqual(['honed-edge', 'shortsword', 'warmaul']);
   });
 
-  it('pick each kind as often as its likeliness says, with "card" picking from the pool\'s cards', () => {
-    setPool('test', {
-      dropsMin: 1, dropsMax: 1, cards: ['siphon-blade'],
-      loot: [{ itemKind: 'amulet', likeliness: 1 }, { itemKind: 'weapon', likeliness: 2 }, { itemKind: 'card', likeliness: 1 }],
-    });
+  it('pick each kind by its chance, with "card" picking from the pool\'s cards', () => {
+    setPool('test', { cards: ['siphon-blade'], slots: [{ name: 'one', chance: 1, kinds: { amulet: 0.25, weapon: 0.5, card: 0.25 } }] });
     const holder = { rng: 3 };
     const tally: Record<string, number> = {};
     for (let i = 0; i < 4000; i++) {
@@ -91,7 +115,7 @@ describe('loot pools', () => {
 
   it('pick common items of a kind more often, and rarer ones more with a rarity bonus', () => {
     const share = (bonus: number) => {
-      setPool('test', { dropsMin: 1, dropsMax: 1, rarityBonus: bonus, loot: kinds('weapon') });
+      setPool('test', { rarityBonus: bonus, slots: [slot(1, 'weapon')] });
       const holder = { rng: 7 };
       let rare = 0;
       for (let i = 0; i < 2000; i++) if (rollPool(holder, 'test')[0].gear !== 'shortsword') rare++;
@@ -104,10 +128,30 @@ describe('loot pools', () => {
   });
 
   it('never repeat an item when unique, as for a shop', () => {
-    setPool('test', { dropsMin: 4, dropsMax: 4, loot: kinds('weapon', 'held') });
+    setPool('test', { slots: [{ ...slot(1, 'weapon', 'held'), count: 4 }] });
     for (let seed = 1; seed < 20; seed++) {
       expect(new Set(rollPool({ rng: seed }, 'test', true).map((d) => d.gear)).size).toBe(4);
     }
+  });
+
+  it('give each chest a gear slot and a trinket slot that mostly hold those', () => {
+    const gear = (k: string) => !['trinket', 'consumable', 'card', 'sleeve'].includes(k);
+    for (const id of ['chest', 'reward-chest']) {
+      const named = (n: string) => LOOT[id].slots.find((s) => s.name === n)!;
+      expect(Object.entries(named('gear').kinds).filter(([k]) => gear(k)).reduce((n, [, c]) => n + c, 0)).toBeGreaterThan(0.8);
+      expect(named('trinket').kinds.trinket).toBeGreaterThanOrEqual(0.6);
+    }
+  });
+
+  it('report slots that cannot work', () => {
+    setPool('test', { cards: ['siphon-blade'], slots: [{ name: 'odd', chance: 2, count: 1.5, kinds: { weapon: 0.5, trinket: 0.3, nothing: 0.1 } }] });
+    expect(lootProblems().filter((p) => p.includes('"test"'))).toEqual([
+      'Pool "test" slot "odd" needs a chance above 0 and at most 1.',
+      'Pool "test" slot "odd" needs a count that is a whole number, 1 or more.',
+      'Pool "test" slot "odd" lists an item kind "nothing" with nothing in it.',
+      'Pool "test" slot "odd" has kind chances adding up to 0.9, not 1.',
+      'Pool "test" lists cards but no slot has "card", so they never drop.',
+    ]);
   });
 });
 
@@ -201,7 +245,7 @@ describe('taking loot', () => {
 
   it('can be rerolled for testing', () => {
     const { s, id } = onSack();
-    setPool('husk', { dropsMin: 1, dropsMax: 1, loot: kinds('amulet') });
+    setPool('husk', { slots: [slot(1, 'amulet')] });
     expect(inGrid(apply(s, { type: 'rerollLoot', container: id }).inv, lootGrid(id)).map((t) => t.gear)).toEqual(['cog-amulet']);
   });
 
@@ -242,11 +286,11 @@ describe('equipment during a run', () => {
     expect(() => apply(s, { type: 'quickMove', uid: uidOf(s, 'treads'), container: null })).toThrow('before you play a card');
   });
 
-  it('raises and lowers health with armour, so taking it off and on never heals', () => {
+  it('raises and lowers health with armor, so taking it off and on never heals', () => {
     let s = arena((a) => { create(a.inv, 'bastion-plate', at('pocket-0', 0, 0)); a.inv.grids = { [lootGrid('x')]: { w: 3, h: 3 } }; });
     s.inv.things.find((t) => t.gear === 'bastion-plate')!.at = at(lootGrid('x'), 0, 0);
     // A chest, which stays when emptied. The hero stands beside it.
-    s.containers.x = { id: 'x', name: 'Test', kind: 'chest', at: '1,0', pool: 'cache' };
+    s.containers.x = { id: 'x', name: 'Test', kind: 'rewardChest', at: '1,0', pool: 'chest' };
     s.hero.hp = 10;
     s = apply(s, { type: 'moveItem', uid: uidOf(s, 'bastion-plate'), to: { slot: 'body' } });
     expect([s.hero.hp, s.hero.maxHp]).toEqual([13, 15]);
@@ -407,8 +451,8 @@ describe('opening a container partway through a move', () => {
   it('ends the move first for a sack, but not for the prep room chest', () => {
     const s = arena((a) => {
       a.inv.grids = { [lootGrid('c')]: { w: 3, h: 3 } };
-      a.containers.c = { id: 'c', name: 'Floor 2 reward chest', kind: 'chest', at: '1,0', pool: 'cache' };
-      a.containers.s = { id: 's', name: 'Sack', kind: 'sack', at: '0,0', pool: 'cache' };
+      a.containers.c = { id: 'c', name: 'Floor 2 reward chest', kind: 'rewardChest', at: '1,0', pool: 'chest' };
+      a.containers.s = { id: 's', name: 'Sack', kind: 'sack', at: '0,0', pool: 'chest' };
     });
     const t = play(s);
     t.moving = { left: 2, jump: false };

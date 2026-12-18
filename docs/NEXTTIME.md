@@ -35,7 +35,7 @@ http://localhost:5173. All 126 tests pass.
 - The Items section in the bottom row, beside the cards, shows only what can be used
   at that moment: move boosts while moving, shields when attacked, and so on.
   Restore and recover abilities open a window to choose from.
-- The inventory window greys out spent and lost items, shows uses left, and has an
+- The inventory window grays out spent and lost items, shows uses left, and has an
   "Item effects" summary of what each item gives.
 - New belt slot. Consumables only work from the belt.
 - Items can be limited to classes. Tooltips say "Class: Reclaimer".

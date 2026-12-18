@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Tabletop, type Highlight } from '../tabletop/Tabletop';
 import { heroReach, heroTargets } from '../engine/board';
-import { CARDS, ENEMIES, FLOORS, FREE_MOVE } from '../engine/data';
-import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, heroEdge, keptXp, longRestHeal, modified, modLabel, moveHalf, negates, newRun, openable, rewardLeftBehind, turnOrder } from '../engine/game';
+import { CARDS, ENEMIES, FLOORS, FREE_MOVE, HERO } from '../engine/data';
+import { apply, attackHalf, canDescend, canExtract, canNegate, canRest, canUse, coins, effectTotal, heroEdge, keptXp, longRestHeal, modified, modLabel, moveHalf, negates, newRun, openable, redrawCost, rewardLeftBehind, turnOrder, whyNotRedraw } from '../engine/game';
 import { key, same, type Hex } from '../engine/hex';
 import { packForRun, returnFromRun, type Profile, type RunOutcome } from '../engine/stash';
 import type { Action, Edge, GameEvent, GameState, ModifierDeck, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
@@ -10,7 +10,7 @@ import { CardFace } from './CardFace';
 import { ItemBar } from './Items';
 import { InventoryWindow } from './Loot';
 import { ModifierPanel, type Shown } from './Modifiers';
-import { ConfirmCard, ConfirmLeave, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
+import { ConfirmCard, ConfirmLeave, ConfirmRest, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
 import { loadProfile, saveProfile, StashScreen } from './Stash';
 
 /** Which half of the played card the player is aiming. */
@@ -42,7 +42,6 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const [busy, setBusy] = useState(false);
   /** Cards selected to negate an attack. */
   const [picks, setPicks] = useState<string[]>([]);
-  const [restPick, setRestPick] = useState(false);
   const [tabletop, setTabletop] = useState<Tabletop | null>(null);
   const [hovered, setHovered] = useState<Hex | null>(null);
   /** Turn order while an action is animating, when `state` is still the one before it. */
@@ -51,6 +50,8 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const [using, setUsing] = useState<string | null>(null);
   /** The card waiting for the player to confirm playing it. */
   const [confirming, setConfirming] = useState<string | null>(null);
+  /** The rest waiting for the player to confirm it. */
+  const [resting, setResting] = useState<'short' | 'long' | null>(null);
   /** The move waiting for the player to confirm leaving the prep room without its reward. */
   const [leaving, setLeaving] = useState<{ basic: boolean; to: Hex; reward: ObjectKind } | null>(null);
   const [settings, setSettings] = useSettings();
@@ -95,7 +96,6 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
     }
     setProblem('');
     setBusy(true);
-    setRestPick(false);
     tabletop.highlight(new Map());
     await tabletop.play(next.events, next, (e) => {
       if (e.t === 'order') setLive({ order: e.order, current: null });
@@ -141,7 +141,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   async function use(k: string) {
     if (busy) return;
     const object = state.objects[k];
-    if (object.kind !== 'chest') {
+    if (object.kind !== 'rewardChest') {
       if (!object.seen) await act({ type: 'lookAt', at: k });
       return setUsing(k);
     }
@@ -206,7 +206,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         if (target) void act({ type: 'attack', basic: aiming.basic, target: target.id });
       }
     };
-    if (import.meta.env.DEV) Object.assign(window, { game: { state, tabletop, marks, usable, busy } });
+    if (import.meta.env.DEV) Object.assign(window, { game: { state, tabletop, marks, usable, busy, act } });
   }
 
   const aimedHalf = aiming && !state.moving ? (aiming.half === 'attack' ? attackHalf(state, aiming.basic) : moveHalf(state, aiming.basic)) : null;
@@ -214,8 +214,8 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   const { order, current } = live ?? { order: turnOrder(state), current: state.acting };
   const tipUnit = !busy && hovered && [state.hero, ...state.enemies].find((u) => same(u.at, hovered));
   const tipObject = !busy && hovered && state.objects[key(hovered)];
-  const tipSack = !busy && !tipUnit && hovered && Object.values(state.containers).find((c) => c.kind !== 'chest' && c.at === key(hovered));
-  const sacks = busy ? [] : openable(state).filter((c) => c.kind !== 'chest');
+  const tipSack = !busy && !tipUnit && hovered && Object.values(state.containers).find((c) => c.kind !== 'rewardChest' && c.at === key(hovered));
+  const sacks = busy ? [] : openable(state).filter((c) => c.kind !== 'rewardChest');
   const openButtons = sacks.map((c) => (
     <button key={c.id} className="use" onClick={() => openLoot(c.id)}>Open {c.name}{state.moving ? ' and end movement' : ''}</button>
   ));
@@ -250,30 +250,59 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         {state.phase === 'choose' && (
           <>
             <div className="bar">
-              <p>{restPick ? 'Long rest: choose a discarded card to lose.' : state.prep ? 'Prep room: move freely and use what you find. Once you step on the door, you cannot come back.' : state.hand.length ? 'Choose a card to play.' : 'Your hand is empty. Rest to recover your discarded cards.'}</p>
+              <p>{state.prep ? 'Prep room: move freely and use what you find. Once you step on the door, you cannot come back.' : state.hand.length ? 'Choose a card to play.' : 'Your hand is empty. Rest to recover your discarded cards.'}</p>
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {openButtons}
-              {restPick
-                ? <button onClick={() => setRestPick(false)}>Cancel</button>
-                : canRest(state) && (
+              {canRest(state) && (
                   <>
-                    <button disabled={busy} title="Recover your discarded cards, but lose one at random. Does not use your turn." onClick={() => act({ type: 'shortRest' })}>Short rest</button>
-                    <button disabled={busy} title={`Enemies act, then you heal ${longRestHeal(state)}, recover your discarded cards, and lose one you choose.`} onClick={() => setRestPick(true)}>Long rest</button>
+                    <button disabled={busy} title="Recover your discarded cards, but lose one drawn at random. You see it first, and can pay health to redraw. Does not use your turn." onClick={() => setResting('short')}>Short rest</button>
+                    <button disabled={busy} title={`Takes your turn at initiative ${HERO.longRestInitiative}. Enemies act first. Then you are cleansed of debuffs, heal ${longRestHeal(state)}, choose a discarded card to lose, and recover the rest.`} onClick={() => setResting('long')}>Long rest</button>
                   </>
                 )}
             </div>
             <div className="hand">
-              {state.prep && !restPick && (
+              {state.prep && (
                 <button className="card free" disabled={busy} onClick={() => choose(FREE_MOVE)}>
                   <CardFace card={CARDS[FREE_MOVE]} state={state} />
                 </button>
               )}
-              {(restPick ? state.discard : state.hand).map((id) => (
-                <button key={id} className="card" disabled={busy} onClick={() => (restPick ? act({ type: 'longRest', lose: id }) : choose(id))}>
+              {state.hand.map((id) => (
+                <button key={id} className="card" disabled={busy} onClick={() => choose(id)}>
                   <CardFace card={CARDS[id]} state={state} />
                 </button>
               ))}
-              {!restPick && <ItemBar state={state} busy={busy} act={act} aiming={null} />}
+              <ItemBar state={state} busy={busy} act={act} aiming={null} />
+            </div>
+          </>
+        )}
+
+        {state.phase === 'shortRest' && state.shortRest && (
+          <>
+            <div className="bar">
+              <p>
+                Short rest: <strong>{CARDS[state.shortRest.card].name}</strong> is drawn to be lost. The other discarded cards return to your hand.
+                {state.shortRest.redraws > 0 && ` Redraws so far: ${state.shortRest.redraws}.`}
+              </p>
+              <button className="danger" disabled={busy || !!whyNotRedraw(state)} title={whyNotRedraw(state) ?? `Draw a different card instead. Each redraw costs 1 more health than the last.`} onClick={() => act({ type: 'shortRestRedraw' })}>Redraw (−{redrawCost(state)} health)</button>
+              <button className="exit" disabled={busy} onClick={() => act({ type: 'shortRestConfirm' })}>Lose this card</button>
+            </div>
+            <div className="hand">
+              <div className="card picked"><CardFace card={CARDS[state.shortRest.card]} state={state} /></div>
+            </div>
+          </>
+        )}
+
+        {state.phase === 'rest' && (
+          <>
+            <div className="bar">
+              <p>Long rest: you are cleansed and healed. Choose a discarded card to lose. The rest return to your hand.</p>
+            </div>
+            <div className="hand">
+              {state.discard.map((id) => (
+                <button key={id} className="card" disabled={busy} title="Lose this card." onClick={() => act({ type: 'restLose', card: id })}>
+                  <CardFace card={CARDS[id]} state={state} />
+                </button>
+              ))}
             </div>
           </>
         )}
@@ -390,6 +419,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
       }} />}
       {using && state.objects[using] && <PrepDialog object={state.objects[using]} state={state} busy={busy} act={act} onClose={() => setUsing(null)} />}
       {leaving && <ConfirmLeave reward={leaving.reward} onClose={() => setLeaving(null)} onYes={() => { setLeaving(null); void act({ type: 'move', basic: leaving.basic, to: leaving.to }); }} />}
+      {resting && <ConfirmRest kind={resting} heal={longRestHeal(state)} onClose={() => setResting(null)} onYes={() => { const kind = resting; setResting(null); void act({ type: kind === 'short' ? 'shortRest' : 'longRest' }); }} />}
       {confirming && <ConfirmCard id={confirming} onClose={() => setConfirming(null)} onYes={() => { setConfirming(null); void act({ type: 'playCard', card: confirming }); }} />}
       {settingsOpen && <SettingsDialog settings={settings} change={setSettings} onClose={() => setSettingsOpen(false)} />}
 
@@ -432,7 +462,7 @@ function edgeHint(edges: Map<string, Edge>): string {
   return parts.join('');
 }
 
-const useLabel = (o: PrepObject) => (o.kind === 'chest' && o.used ? 'Look in chest' : OBJECTS[o.kind].use);
+const useLabel = (o: PrepObject) => (o.kind === 'rewardChest' && o.used ? 'Look in chest' : OBJECTS[o.kind].use);
 
 
 function hint(s: GameState, mode: Mode, options: number): string {

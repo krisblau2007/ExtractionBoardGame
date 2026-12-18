@@ -12,7 +12,7 @@ const ICONS: Partial<Record<GearKind, ReactNode>> = {
   weapon: <path d="M18 3h3v3L11 16l-3-3z M8 13l3 3-2 2-3-3z M6 16l-3 3 2 2 3-3" />,
   shield: <path d="M12 3l8 3v6c0 5-4 8-8 9-4-1-8-4-8-9V6z" />,
   helmet: <path d="M4 15a8 8 0 0 1 16 0v3H4z M12 7v11" />,
-  'body-armour': <path d="M8 3l4 3 4-3 4 3-2 5v10H6V11L4 6z" />,
+  'body-armor': <path d="M8 3l4 3 4-3 4 3-2 5v10H6V11L4 6z" />,
   ring: <><circle cx="12" cy="14" r="6" /><path d="M10 5h4l-2 3z" /></>,
   amulet: <><path d="M6 3c0 6 3 9 6 9s6-3 6-9" /><circle cx="12" cy="16" r="4" /></>,
   held: <path d="M9 3h6v3H9z M7 6h10v14H7z M12 10v6 M9 13h6" />,

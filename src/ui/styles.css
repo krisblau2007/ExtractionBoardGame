@@ -238,7 +238,7 @@ button.mod-card:hover .face, button.mod-card:focus-visible .face { box-shadow: 0
 .tile .name > span, .tile small { min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile small { color: var(--dim); }
 .tile.kind-weapon, .tile.kind-shield { background: #4d4a40; }
-.tile.kind-helmet, .tile.kind-body-armour, .tile.kind-boots { background: #3f4d44; }
+.tile.kind-helmet, .tile.kind-body-armor, .tile.kind-boots { background: #3f4d44; }
 .tile.kind-held { background: #5d5a3a; }
 .tile.kind-ring, .tile.kind-amulet { background: #6e5b2c; }
 .tile.kind-backpack { background: #5a4632; }
@@ -299,7 +299,7 @@ button.mod-card:hover .face, button.mod-card:focus-visible .face { box-shadow: 0
 .inventory-window .card.mini.class { cursor: default; }
 .loot-buttons { display: flex; gap: 10px; margin-top: 10px; }
 
-/* Rarity: a coloured edge on every item tile. */
+/* Rarity: a colored edge on every item tile. */
 .tile.rarity-uncommon { box-shadow: inset 0 0 0 2px #5fb85a; }
 .tile.rarity-rare { box-shadow: inset 0 0 0 2px #4f8fe0; }
 .tile.rarity-epic { box-shadow: inset 0 0 0 2px #b45fe0; }

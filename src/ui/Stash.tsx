@@ -1,7 +1,7 @@
 import { useEffect, useState, type CSSProperties } from 'react';
 import { CARDS } from '../engine/data';
 import {
-  addTestItems, applySleeve, capacity, carryGrids, CLASS_CARD_LIMIT, closeSell, DEBUG, deck, findSpace, GEAR, inBox, inGrid, inSlot, move,
+  addTestItems, applySleeve, capacity, cardLevel, deckboxSlots, gainLevel, MAX_LEVEL, carryGrids, CLASS_CARD_LIMIT, closeSell, DEBUG, deck, findSpace, GEAR, inBox, inGrid, inSlot, move,
   newProfile, openSell, removeSleeve, repair, sell, SELL_GRID, sellTotal, stow, thing, toggleClassCard, whyNot, whyNotChoose, whyNotSell,
   whyNotSleeve, type Profile, type Thing, type Where,
 } from '../engine/stash';
@@ -121,8 +121,10 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
   const box = inSlot(profile, 'deckbox')!;
   const cards = deck(profile);
   const found = inBox(profile, box.uid);
-  /** Empty slots that a class card could still go in. */
-  const classRoom = Math.min(CLASS_CARD_LIMIT - profile.chosen.length, capacity(profile) - cards.length);
+  const classes = [...profile.chosen].sort((a, b) => cardLevel(b) - cardLevel(a));
+  /** Empty slots, highest level first. The first `classRoom` of them can still take a class card. */
+  const empty = deckboxSlots(profile).filter((s) => !s.card && !s.found);
+  const classRoom = CLASS_CARD_LIMIT - profile.chosen.length;
   const aimedAtBox = view.target && 'where' in view.target && 'box' in view.target.where && view.target.where.box === box.uid;
 
   return (
@@ -131,6 +133,7 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
         <h1>Stash</h1>
         <p className="note" role="status">{held && why ? why : note || 'Click and hold an item to pick it up. Press R to turn it while holding it. Ctrl+click moves it between the stash and your backpack or pockets.'}</p>
         {DEBUG.enabled && <button onClick={() => change(() => addTestItems(profile))} title="Debug: adds the items, cards and coins listed in debug.json.">Add test items</button>}
+        {DEBUG.enabled && <button disabled={profile.level >= MAX_LEVEL} onClick={() => change(() => gainLevel(profile))} title="Debug: raises your level and unlocks its class cards, until there is experience.">Gain a level</button>}
         <button onClick={() => confirm('Start again with a new character? Everything in the stash is lost.') && change(newProfile)}>New character</button>
         <button onClick={() => change(() => (selling ? closeSell(profile) : openSell(profile)))}>{selling ? 'Close Sell' : 'Sell'}</button>
         <button className="exit" onClick={() => {
@@ -164,20 +167,20 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
         <section className="deckbox" aria-label="Deckbox">
           <h2>{GEAR[box.gear].name}</h2>
           <p className="dim">
-            Your hand for the next run: <b>{cards.length}/{capacity(profile)}</b> cards, including <b>{profile.chosen.length}/{CLASS_CARD_LIMIT}</b> class cards.
+            Level <b>{profile.level}</b>. Your hand for the next run: <b>{cards.length}/{capacity(profile)}</b> cards, including <b>{profile.chosen.length}/{CLASS_CARD_LIMIT}</b> class cards.
             Click a card to take it out.
           </p>
           <div className={`box-cards ${aimedAtBox ? (view.ok ? 'ok' : 'bad') : ''}`} data-drop={`box:${box.uid}`}>
-            {profile.chosen.map((id) => (
-              <button key={id} className="card mini class" onClick={() => change(() => toggleClassCard(profile, id))} title="Class card. Click to take it out.">
-                <span className="tag">Class</span>
+            {classes.map((id) => (
+              <button key={id} className="card mini class" onClick={() => change(() => toggleClassCard(profile, id))} title={`Level ${cardLevel(id)} class card. Click to take it out.`}>
+                <span className="tag">Class · Lvl {cardLevel(id)}</span>
                 <CardFace card={CARDS[id]} state={view.cards} />
               </button>
             ))}
             {found.map((t: Thing) => <FoundCard key={t.uid} view={view} t={t} />)}
-            {Array.from({ length: Math.max(0, capacity(profile) - cards.length) }, (_, i) => (
+            {empty.map((s, i) => (
               i < classRoom
-                ? <div key={i} className="card mini empty for-class"><b>Class or found card</b></div>
+                ? <div key={i} className="card mini empty for-class"><b>{s.tier > 1 ? `Lvl ${s.tier} or less` : 'Lvl 1'} class or found card</b></div>
                 : <div key={i} className="card mini empty"><b>Found card only</b><small>Class cards are limited to {CLASS_CARD_LIMIT}</small></div>
             ))}
           </div>
@@ -185,10 +188,14 @@ export function StashScreen({ onEnter, notice }: { onEnter: (p: Profile) => void
           <h2>Class cards</h2>
           <p className="dim">Never lost. Click one to put it in your deckbox.</p>
           <div className="box-cards pool">
-            {profile.classCards.filter((id) => !profile.chosen.includes(id)).map((id) => {
-              const why = whyNotChoose(profile, id);
+            {/* Cards that can go in first, then those that cannot; each group highest level first. */}
+            {profile.classCards.filter((id) => !profile.chosen.includes(id))
+              .map((id) => ({ id, why: whyNotChoose(profile, id) }))
+              .sort((a, b) => Number(!!a.why) - Number(!!b.why) || cardLevel(b.id) - cardLevel(a.id))
+              .map(({ id, why }) => {
               return (
-                <button key={id} className="card mini" disabled={!!why} title={why ?? 'Click to put it in your deckbox.'} onClick={() => change(() => toggleClassCard(profile, id))}>
+                <button key={id} className="card mini class" disabled={!!why} title={why ?? 'Click to put it in your deckbox.'} onClick={() => change(() => toggleClassCard(profile, id))}>
+                  <span className="tag">Lvl {cardLevel(id)}</span>
                   <CardFace card={CARDS[id]} state={view.cards} />
                 </button>
               );

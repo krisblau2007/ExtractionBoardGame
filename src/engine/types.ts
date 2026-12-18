@@ -13,10 +13,10 @@ interface HalfEffects {
 /** `advantage`: draw two modifiers and choose one. */
 export interface AttackHalf extends HalfEffects { amount: number; range: number; all?: boolean; advantage?: boolean }
 export interface MoveHalf extends HalfEffects { amount: number; jump?: boolean }
-export interface Card { id: string; name: string; initiative: number; attack: AttackHalf | null; move: MoveHalf; rarity?: string }
+export interface Card { id: string; name: string; initiative: number; attack: AttackHalf | null; move: MoveHalf; rarity?: string; /** Class cards: the character level that unlocks it. 1 if not given. */ level?: number }
 
 /** Things in a prep room that the hero uses from an adjacent hex. */
-export type ObjectKind = 'chest' | 'shop' | 'shrine' | 'mender';
+export type ObjectKind = 'rewardChest' | 'shop' | 'shrine' | 'mender';
 export interface PrepObject {
   kind: ObjectKind;
   used?: boolean;
@@ -29,15 +29,15 @@ export interface PrepObject {
 }
 
 /**
- * Something on the map holding items: a loot sack dropped by an enemy, a supply cache, or an opened
- * prep room chest. Its items are in the hero's inventory profile, in the grid `loot:<id>`.
+ * Something on the map holding items: a loot sack dropped by an enemy, a supply chest, or an opened
+ * reward chest in a prep room. Its items are in the hero's inventory profile, in the grid `loot:<id>`.
  */
 export interface LootContainer {
   id: string;
   /** Shown on its window, such as "Rust Husk loot sack". */
   name: string;
-  kind: 'sack' | 'cache' | 'chest';
-  /** Its hex. The hero stands on a sack or cache, and next to a chest. */
+  kind: 'sack' | 'chest' | 'rewardChest';
+  /** Its hex. The hero stands on a sack or chest, and next to a reward chest. */
   at: string;
   /** Where its items were rolled from. */
   pool: string;
@@ -85,8 +85,10 @@ export interface Draw {
 /**
  * In 'defend', an enemy's attack is waiting for the player to take or negate it. In 'pick', the player is choosing
  * one of two drawn modifiers: for their own attack with advantage, or an enemy's attack on them with disadvantage.
+ * In 'shortRest', a randomly drawn discard is shown, and the player loses it or pays health to redraw.
+ * In 'rest', it is the hero's long rest turn: they have been cleansed and healed, and choose a discarded card to lose.
  */
-export type Phase = 'choose' | 'act' | 'pick' | 'defend' | 'extracted' | 'failed';
+export type Phase = 'choose' | 'act' | 'pick' | 'defend' | 'shortRest' | 'rest' | 'extracted' | 'failed';
 
 /** One line of the initiative order. Initiative is null until it is revealed. */
 export interface Turn {
@@ -152,6 +154,8 @@ export interface GameState {
   enemyMods: ModifierDeck;
   /** In the 'pick' phase: the draw to choose from. For the hero's attack, also its half and the other targets still to hit. */
   picking: { draw: Draw; rest: string[]; half: AttackHalf | null } | null;
+  /** A short rest waiting for the player: the discarded card drawn to be lost, and how many redraws were paid for. */
+  shortRest: { card: string; redraws: number } | null;
   enemyDecks: Record<string, number[]>;
   /** Index of the action each enemy type drew this round. */
   enemyActions: Record<string, number>;
@@ -178,8 +182,13 @@ export interface Boost { attack: number; meleeAttack: number; range: number; all
 
 export type Action =
   | { type: 'playCard'; card: string }
+  /** Draws a random discarded card to lose. Then `shortRestRedraw` pays health to draw another, or `shortRestConfirm` loses it. */
   | { type: 'shortRest' }
-  | { type: 'longRest'; lose: string }
+  | { type: 'shortRestRedraw' }
+  | { type: 'shortRestConfirm' }
+  /** Commits to a long rest. The card to lose is chosen on the rest turn, with `restLose`. */
+  | { type: 'longRest' }
+  | { type: 'restLose'; card: string }
   /** A null target uses the half for its side effects only. */
   | { type: 'attack'; basic: boolean; target: string | null }
   | { type: 'move'; basic: boolean; to: Hex }
@@ -201,7 +210,7 @@ export type Action =
   | { type: 'takeAll'; container: string }
   /** Testing aid: replaces a container's contents with a new roll. */
   | { type: 'rerollLoot'; container: string }
-  /** Closing the loot window. An empty sack or cache disappears then. */
+  /** Closing the loot window. An empty sack or chest disappears then. */
   | { type: 'closeLoot'; container: string }
   /** Opening a prep room object's window. */
   | { type: 'lookAt'; at: string }

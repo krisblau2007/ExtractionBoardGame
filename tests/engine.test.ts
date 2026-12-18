@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { canSee, heroReach, inReach } from '../src/engine/board';
 import { CARDS, FLOORS, FREE_MOVE, HERO, MODIFIERS, REWARDS } from '../src/engine/data';
-import { abilityState, apply, attackEdge, attackHalf, autoKeep, reactions, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
+import { abilityState, apply, DEBUFFS, redrawCost, whyNotRedraw, attackEdge, attackHalf, autoKeep, reactions, canExtract, coins, effectTotal, keptXp, lootGrid, menderPrice, modified, moveHalf, newRun, rewardLeftBehind, turnOrder } from '../src/engine/game';
 import { carryGrids, create, inGrid, newProfile, packForRun, type Slot } from '../src/engine/stash';
 import { distance, key, neighbors, parseKey, round, same, type Hex } from '../src/engine/hex';
 import type { Action, GameEvent, GameState, Modifier, ObjectKind, Unit } from '../src/engine/types';
@@ -90,14 +90,14 @@ describe('floors', () => {
   });
 
   it('let the hero rest unharmed in the prep room', () => {
-    const s = run(onStairs(), { type: 'descend' }, { type: 'longRest', lose: 'arc-crossbow' });
+    const s = run(onStairs(), { type: 'descend' }, { type: 'longRest' }, { type: 'restLose', card: 'arc-crossbow' });
     expect([s.phase, s.prep, s.hero.hp]).toEqual(['choose', true, 7 + HERO.longRestHeal]);
   });
 });
 
 describe('prep rooms', () => {
   /** Just arrived on floor 2, with one kind of reward. */
-  const arrive = (kind: ObjectKind = 'chest', edit: (s: GameState) => void = () => {}) => {
+  const arrive = (kind: ObjectKind = 'rewardChest', edit: (s: GameState) => void = () => {}) => {
     const s = newRun(1);
     s.enemies = [];
     const stairs = Object.keys(s.tiles).find((k) => s.tiles[k].kind === 'stairs')!;
@@ -130,7 +130,7 @@ describe('prep rooms', () => {
       expect(here).toContain('mender');
       here.forEach((k) => kinds.add(k));
     }
-    expect([...kinds].sort()).toEqual(['chest', 'mender', 'shop', 'shrine']);
+    expect([...kinds].sort()).toEqual(['mender', 'rewardChest', 'shop', 'shrine']);
   });
 
   it('allow the free move every turn without touching the piles', () => {
@@ -146,18 +146,22 @@ describe('prep rooms', () => {
   });
 
   it('count down effects during free moves', () => {
-    let s = arrive('chest', (a) => { a.hero.effects = [{ kind: 'exposed', amount: 1, turns: 1 }]; });
+    let s = arrive('rewardChest', (a) => { a.hero.effects = [{ kind: 'exposed', amount: 1, turns: 1 }]; });
     s = run(s, play, { type: 'endTurn' });
     expect(s.hero.effects).toEqual([]);
   });
 
   it('vanish when the hero steps on the door, along with the free move', () => {
-    const s = arrive('chest', (a) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
+    const s = arrive('rewardChest', (a) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
     const old = Object.keys(s.tiles).filter((k) => s.tiles[k].revealed && k !== key(doorOf(s)));
     const t = run(s, play, { type: 'move', basic: false, to: doorOf(s) });
     expect([t.prep, t.objects, t.moving]).toEqual([false, {}, { left: 3, jump: false }]);
     for (const k of old) expect(t.tiles[k]).toBeUndefined();
     expect(t.enemies.length).toBeGreaterThan(0);
+    // A free move already chosen keeps working past the door: only choosing it again is gone.
+    const past = neighbors(doorOf(s)).find((n) => t.tiles[key(n)]?.kind === 'floor' && !t.enemies.some((e) => same(e.at, n)))!;
+    const on = run(t, { type: 'move', basic: false, to: past });
+    expect([on.hero.at, on.moving]).toEqual([past, { left: 2, jump: false }]);
     const u = run(t, { type: 'endTurn' });
     expect([...u.hand, ...u.discard, ...u.lost]).not.toContain(FREE_MOVE);
     expect(() => apply(u, play)).toThrow();
@@ -165,8 +169,8 @@ describe('prep rooms', () => {
 
   it('warn before a move onto the door leaves the reward behind', () => {
     const next = (a: GameState) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; };
-    const chest = run(arrive('chest', next), play);
-    expect(rewardLeftBehind(chest, false, doorOf(chest))).toBe('chest');
+    const chest = run(arrive('rewardChest', next), play);
+    expect(rewardLeftBehind(chest, false, doorOf(chest))).toBe('rewardChest');
     expect(rewardLeftBehind(chest, false, chest.hero.at)).toBeNull();
     // Opening the shop's window counts, even without buying anything.
     const shop = beside(arrive('shop'), 'shop');
@@ -175,7 +179,7 @@ describe('prep rooms', () => {
     expect(rewardLeftBehind(run(shop, play), false, doorOf(shop))).toBe('shop');
     expect(rewardLeftBehind(run(browsed, play), false, doorOf(browsed))).toBeNull();
     // So does opening the chest, even when its loot is left inside.
-    const opened = run(beside(arrive('chest'), 'chest'), { type: 'openChest' });
+    const opened = run(beside(arrive('rewardChest'), 'rewardChest'), { type: 'openChest' });
     opened.hero.at = { ...doorOf(opened), q: doorOf(opened).q - 1 };
     expect(rewardLeftBehind(run(opened, play), false, doorOf(opened))).toBeNull();
     const shrine = run(arrive('shrine', next), play);
@@ -184,26 +188,26 @@ describe('prep rooms', () => {
   });
 
   it('never fail the run for lack of cards until the hero leaves', () => {
-    const s = arrive('chest', (a) => { a.lost = [...HERO.deck]; a.hand = []; a.discard = []; a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
+    const s = arrive('rewardChest', (a) => { a.lost = [...HERO.deck]; a.hand = []; a.discard = []; a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
     expect(run(s, play, { type: 'endTurn' }).phase).toBe('choose');
     const out = run(s, play, { type: 'move', basic: false, to: doorOf(s) }, { type: 'endTurn' });
     expect(out.phase).toBe('failed');
   });
 
   it('have objects that block movement and are used from an adjacent hex', () => {
-    const s = arrive('chest', (a) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
+    const s = arrive('rewardChest', (a) => { a.hero.at = { ...doorOf(a), q: doorOf(a).q - 1 }; });
     expect(() => apply(s, { type: 'openChest' })).toThrow('Move next to it');
-    const t = apply(beside(s, 'chest'), play);
-    expect(heroReach(t, 4, true).has(key(where(t, 'chest')))).toBe(false);
-    expect(Object.values(apply(t, { type: 'openChest' }).objects).find((o) => o.kind === 'chest')!.used).toBe(true);
+    const t = apply(beside(s, 'rewardChest'), play);
+    expect(heroReach(t, 4, true).has(key(where(t, 'rewardChest')))).toBe(false);
+    expect(Object.values(apply(t, { type: 'openChest' }).objects).find((o) => o.kind === 'rewardChest')!.used).toBe(true);
   });
 
   it('have a chest that opens once into a loot container, without taking anything for the player', () => {
     const found = new Set<string>();
     for (let seed = 1; seed <= 40; seed++) {
-      const s = beside(arrive('chest', (a) => { a.rng = seed * 7919; }), 'chest');
+      const s = beside(arrive('rewardChest', (a) => { a.rng = seed * 7919; }), 'rewardChest');
       const t = apply(s, { type: 'openChest' });
-      const chest = Object.values(t.objects).find((o) => o.kind === 'chest')!;
+      const chest = Object.values(t.objects).find((o) => o.kind === 'rewardChest')!;
       expect(t.containers[chest.container!].name).toBe('Floor 2 reward chest');
       const inside = inGrid(t.inv, lootGrid(chest.container!));
       expect(inside.length).toBeGreaterThan(0);
@@ -239,7 +243,7 @@ describe('prep rooms', () => {
 
   it('have a mender whose prices rise with every purchase', () => {
     const { heal, healPrice, cardPrice, priceStep } = REWARDS.mender;
-    const s = beside(arrive('chest', (a) => { giveCoins(a, 30); a.hero.hp = 1; a.hand = a.hand.filter((c) => c !== 'arc-crossbow'); a.lost = ['arc-crossbow']; }), 'mender');
+    const s = beside(arrive('rewardChest', (a) => { giveCoins(a, 30); a.hero.hp = 1; a.hand = a.hand.filter((c) => c !== 'arc-crossbow'); a.lost = ['arc-crossbow']; }), 'mender');
     let t = apply(s, { type: 'buyHealing' });
     expect([t.hero.hp, coins(t)]).toEqual([1 + heal, 30 - healPrice]);
     t = apply(t, { type: 'buyCard', card: 'arc-crossbow' });
@@ -269,7 +273,7 @@ describe('items', () => {
     s = run(s, { type: 'endTurn' });
     expect(abilityState(s, edge, 0)).toBe('spent');
     s.hand = []; s.discard = ['rivet-lance', 'arc-crossbow'];
-    s = run(s, { type: 'longRest', lose: 'arc-crossbow' });
+    s = run(s, { type: 'longRest' }, { type: 'restLose', card: 'arc-crossbow' });
     expect(abilityState(s, edge, 0)).toBeNull();
   });
 
@@ -363,19 +367,65 @@ describe('cards', () => {
     let turns = 0;
     while (s.phase !== 'failed') {
       if (s.hand.length) { s = run(s, { type: 'playCard', card: s.hand[0] }, { type: 'endTurn' }); turns++; }
-      else s = apply(s, { type: 'shortRest' });
+      else s = run(s, { type: 'shortRest' }, { type: 'shortRestConfirm' });
     }
     expect(turns).toBe(28);
     expect(s.failReason).toBe('You ran out of cards.');
   });
 
-  it('long rest loses the chosen card, heals and takes a round', () => {
+  it('short rest shows the card drawn, and loses it only once confirmed', () => {
+    const s = arena((a) => { a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow', 'bulwark-surge']; });
+    const t = apply(s, { type: 'shortRest' });
+    expect(t.phase).toBe('shortRest');
+    expect(t.discard).toContain(t.shortRest!.card);
+    expect(t.lost).toEqual([]);
+    expect(() => apply(t, { type: 'playCard', card: 'rivet-lance' })).toThrow();
+    const u = apply(t, { type: 'shortRestConfirm' });
+    expect([u.phase, u.lost, u.hand.length, u.discard, u.shortRest, u.round]).toEqual(['choose', [t.shortRest!.card], 2, [], null, 1]);
+  });
+
+  it('short rest redraws cost 1, 2, 3 health and never draw the card shown', () => {
+    const s = arena((a) => { a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow', 'bulwark-surge']; a.hero.hp = 12; });
+    let t = apply(s, { type: 'shortRest' });
+    let paid = 0;
+    for (const cost of [1, 2, 3]) {
+      expect(redrawCost(t)).toBe(cost);
+      const shown = t.shortRest!.card;
+      t = apply(t, { type: 'shortRestRedraw' });
+      paid += cost;
+      expect(t.shortRest!.card).not.toBe(shown);
+      expect([t.hero.hp, t.shortRest!.redraws]).toEqual([12 - paid, cost]);
+    }
+    // 6 health left and the next costs 4; then 2 left and a redraw of 5 would kill.
+    t = apply(t, { type: 'shortRestRedraw' });
+    expect(t.hero.hp).toBe(2);
+    expect(whyNotRedraw(t)).toMatch(/would kill you/);
+    expect(() => apply(t, { type: 'shortRestRedraw' })).toThrow(/would kill you/);
+    expect(apply(t, { type: 'shortRestConfirm' }).lost).toEqual([t.shortRest!.card]);
+  });
+
+  it('long rest heals on its turn, then loses the card chosen there, and takes a round', () => {
     const s = arena((a) => { a.hero.hp = 5; a.discard = ['rivet-lance', 'arc-crossbow']; a.hand = []; });
-    const t = apply(s, { type: 'longRest', lose: 'arc-crossbow' });
-    expect(t.hand).toEqual(['rivet-lance']);
-    expect(t.lost).toEqual(['arc-crossbow']);
-    expect(t.hero.hp).toBe(5 + HERO.longRestHeal);
-    expect(t.round).toBe(2);
+    const t = apply(s, { type: 'longRest' });
+    // No card is chosen when committing: the choice waits for the rest turn.
+    expect([t.phase, t.hero.hp, t.discard, t.lost]).toEqual(['rest', 5 + HERO.longRestHeal, ['rivet-lance', 'arc-crossbow'], []]);
+    expect(turnOrder(t)[0]).toMatchObject({ who: 'hero', action: 'Long rest' });
+    expect(() => apply(t, { type: 'restLose', card: 'bulwark-surge' })).toThrow('Choose a discarded card');
+    const u = apply(t, { type: 'restLose', card: 'arc-crossbow' });
+    expect([u.phase, u.hand, u.lost, u.round]).toEqual(['choose', ['rivet-lance'], ['arc-crossbow'], 2]);
+  });
+
+  it('long rest cleanses debuffs first, keeping buffs', () => {
+    const s = arena((a) => {
+      a.hero.hp = 5; a.discard = ['rivet-lance', 'arc-crossbow']; a.hand = [];
+      a.hero.effects = [{ kind: 'exposed', amount: 1, turns: 2 }, { kind: 'exposed', amount: 1, turns: 1 }, { kind: 'shield', amount: 1, turns: 2 }];
+    });
+    const t = apply(s, { type: 'longRest' });
+    expect(t.hero.effects).toEqual([{ kind: 'shield', amount: 1, turns: 2 }]);
+    const lines = t.log.slice(-2);
+    expect(lines[0]).toBe('You are cleansed of Exposed.');
+    expect(lines[1]).toMatch(/^You heal/);
+    expect(DEBUFFS).toEqual(['exposed']);
   });
 
   it('does not change the previous state', () => {
@@ -493,7 +543,7 @@ describe('buffs and debuffs', () => {
   it('count a long rest as a turn', () => {
     let s = run(fight(), ...bulwark, { type: 'endTurn' });
     s.discard.push(s.hand.pop()!);
-    s = run(s, { type: 'longRest', lose: 'bulwark-surge' });
+    s = run(s, { type: 'longRest' }, { type: 'restLose', card: 'bulwark-surge' });
     expect([s.hero.hp, effectTotal(s.hero, 'shield')]).toEqual([HERO.hp, 0]);
   });
 
@@ -570,16 +620,15 @@ describe('negating attacks', () => {
     expect([t.phase, t.active, t.hero.hp]).toEqual(['act', 'rivet-lance', HERO.hp]);
   });
 
-  it('cannot spend the card already being lost to a long rest', () => {
+  it('lets a resting hero spend discards on an attack, and the rest loses from what is left', () => {
     const s = arena((a) => {
       a.enemies = [foe('husk', { q: 1, r: 0 })]; rig(a, HUSK.shamble); rigMods(a);
       a.hand = []; a.discard = ['rivet-lance', 'arc-crossbow', 'bulwark-surge'];
     });
-    const t = apply(s, { type: 'longRest', lose: 'rivet-lance' });
-    expect(() => apply(t, { type: 'defend', lose: ['rivet-lance', 'arc-crossbow'] })).toThrow();
-    // Spending the other two leaves nothing to play.
-    expect(apply(t, { type: 'defend', lose: ['arc-crossbow', 'bulwark-surge'] }).failReason).toBe('You ran out of cards.');
-    const u = apply(t, { type: 'defend', lose: [] });
+    const t = apply(s, { type: 'longRest' });
+    // Spending two leaves one, which the rest loses, so there is nothing to play.
+    expect(apply(t, { type: 'defend', lose: ['rivet-lance', 'arc-crossbow'] }).failReason).toBe('You ran out of cards.');
+    const u = run(t, { type: 'defend', lose: [] }, { type: 'restLose', card: 'rivet-lance' });
     expect([u.phase, u.hand, u.hero.hp]).toEqual(['choose', ['bulwark-surge', 'arc-crossbow'], HERO.hp]);
   });
 });

@@ -2,7 +2,7 @@ import { enemyPath, heroReach, inReach, routes, tileAt, type Step } from '../src
 import { CARDS, ENEMIES, FREE_MOVE } from '../src/engine/data';
 import { apply, attackHalf, autoKeep, canDescend, canExtract, canRest, canUse, coins, lootGrid, menderPrice, moveHalf, openable, reactions, readyItems, whyNotItem, whyNotUseItem } from '../src/engine/game';
 import { priceOf } from '../src/engine/loot';
-import { beltGrid, carryGrids, findSpaceIn, GEAR, inGrid, inSlot, itemValue, SLOTS, vendorValue, type Slot, type Thing } from '../src/engine/stash';
+import { beltGrid, carryGrids, findSpaceIn, GEAR, inGrid, inSlot, itemValue, otherHand, SLOTS, vendorValue, type Slot, type Thing } from '../src/engine/stash';
 import { distance, key, parseKey, same, type Hex } from '../src/engine/hex';
 import type { Action, GameState, Unit } from '../src/engine/types';
 
@@ -15,7 +15,7 @@ import type { Action, GameState, Unit } from '../src/engine/types';
  * It never looks at hidden rooms or upcoming modifier draws. Before choosing a card it
  * averages over the enemy actions still in their decks; after, it knows what they drew.
  *
- * The 'loot' style is greedy instead: it opens every door, empties every sack and cache it can reach,
+ * The 'loot' style is greedy instead: it opens every door, empties every sack and chest it can reach,
  * equips what it finds, swaps cheap loot for better, uses its items, buys the most valuable thing it
  * can afford, and only heads for the exit once nothing is left, even if that gets it killed.
  */
@@ -24,6 +24,10 @@ export type Style = 'exit' | 'loot';
 export function botAction(s: GameState, style: Style = 'exit'): Action {
   // Take the card the game would: better for its own attacks, worse for enemy attacks on it.
   if (s.phase === 'pick' && s.picking) return { type: 'pickModifier', index: autoKeep(s.picking.draw.base, s.picking.draw.drawn, s.picking.draw.edge) };
+  // A short rest keeps the card drawn: redrawing costs health.
+  if (s.phase === 'shortRest') return { type: 'shortRestConfirm' };
+  // On the long rest turn, lose the least useful discard.
+  if (s.phase === 'rest') return { type: 'restLose', card: worstDiscard(s) };
   if (style === 'loot') {
     const greedy = greedyAction(s);
     if (greedy) return greedy;
@@ -57,7 +61,7 @@ const W = {
   lost: 9,
   /** Per hex closer to the goal. */
   goal: 2,
-  /** Ending a move on a loot sack or cache. */
+  /** Ending a move on a loot sack or chest. */
   coin: 1.5,
   /** Damage that could come next round, as a share of damage taken now. */
   threat: 0.25,
@@ -217,7 +221,7 @@ function walks(v: GameState, foes: Unit[]): Walk[] {
   }
   for (const o of options) {
     for (const [k, r] of heroReach(at, o.left, o.jump)) {
-      const coins = Object.values(v.containers).some((c) => c.kind !== 'chest' && c.at === k) ? 1 : 0;
+      const coins = Object.values(v.containers).some((c) => c.kind !== 'rewardChest' && c.at === k) ? 1 : 0;
       out.push({ step: { type: 'move', basic: o.basic, to: parseKey(k) }, to: parseKey(k), trap: r.trap ? 3 : 0, coins, ...o.bonus });
     }
   }
@@ -325,13 +329,13 @@ const LOSE_FIRST = ['cinder-volley', 'stalwart-stance', 'siphon-blade', 'reckles
 
 function choose(s: GameState, ctx: Ctx): Action {
   if (s.prep) {
-    if (canRest(s) && s.hand.length <= 4) return { type: 'longRest', lose: worstDiscard(s) };
+    if (canRest(s) && s.hand.length <= 4) return { type: 'longRest' };
     return { type: 'playCard', card: FREE_MOVE };
   }
   if (!s.hand.length) {
     // A long rest gives the enemies a free round, so only take one when they cannot reach.
     const safe = threat(s, ctx, s.hero.at) === 0;
-    return safe && s.hero.hp < s.hero.maxHp ? { type: 'longRest', lose: worstDiscard(s) } : { type: 'shortRest' };
+    return safe && s.hero.hp < s.hero.maxHp ? { type: 'longRest' } : { type: 'shortRest' };
   }
   const draws = scenarios(s);
   const scored = s.hand.map((id) => ({ id, score: cardScore(s, ctx, id, draws) }));
@@ -358,7 +362,7 @@ function defend(s: GameState): Action {
 function prepErrand(s: GameState, style: Style = 'exit'): { at: string; action: Action } | null {
   if (!s.prep || (s.phase !== 'choose' && s.phase !== 'act')) return null;
   for (const [at, o] of Object.entries(s.objects)) {
-    if (o.kind === 'chest' && o.container) {
+    if (o.kind === 'rewardChest' && o.container) {
       // The loot style takes from the chest item by item, in greedyAction, once it stands beside it.
       if (style === 'loot' && !done.has(doneKey(s, o.container)) && inGrid(s.inv, lootGrid(o.container)).length) {
         // Walk over first; the action is only used once beside the chest.
@@ -369,7 +373,7 @@ function prepErrand(s: GameState, style: Style = 'exit'): { at: string; action: 
       if (style === 'exit' && works(s, { type: 'takeAll', container: o.container })) return { at, action: { type: 'takeAll', container: o.container } };
     }
     if (o.used) continue;
-    if (o.kind === 'chest') return { at, action: { type: 'openChest' } };
+    if (o.kind === 'rewardChest') return { at, action: { type: 'openChest' } };
     if (o.kind === 'shrine') return { at, action: { type: 'useShrine', recover: s.lost[0] ?? null } };
     const affordable = (o.stock ?? []).map((i, index) => ({ i, index }))
       .filter(({ i }) => !i.sold && priceOf(i.drop) <= coins(s) && findSpaceIn(s.inv, i.drop.gear, carryGrids(s.inv)));
@@ -382,11 +386,11 @@ function prepErrand(s: GameState, style: Style = 'exit'): { at: string; action: 
   return null;
 }
 
-/** Takes what fits from a loot sack or cache the hero is standing on. */
+/** Takes what fits from a loot sack or chest the hero is standing on. */
 function lootHere(s: GameState): Action | null {
   for (const c of openable(s)) {
     const a: Action = { type: 'takeAll', container: c.id };
-    if (c.kind !== 'chest' && works(s, a)) return a;
+    if (c.kind !== 'rewardChest' && works(s, a)) return a;
   }
   return null;
 }
@@ -427,14 +431,14 @@ const worthOf = (t: Thing) => (t.gear === 'coins' ? t.count ?? 1 : vendorValue(t
 /** Carried items that could be dropped for something better: not equipped, not in the deckbox or on the belt. */
 const spare = (s: GameState) => carryGrids(s.inv).flatMap((g) => inGrid(s.inv, g));
 
-/** The nearest sack or cache still worth visiting, else the nearest closed door, else null for the exit. */
+/** The nearest sack or chest still worth visiting, else the nearest closed door, else null for the exit. */
 function lootTarget(s: GameState): Hex | null {
   const base = walk(s);
   const doors = new Set(Object.entries(s.tiles).filter(([, t]) => t.revealed && t.kind === 'door' && !t.open).map(([k]) => k));
   const from = routes([s.hero.at], (h) => (doors.has(key(h)) ? 1 : base(h)), (h) => !doors.has(key(h)));
   const nearest = (keys: string[]) => keys.filter((k) => from.has(k)).sort((a, b) => from.get(a)!.cost - from.get(b)!.cost)[0];
   const sacks = Object.values(s.containers)
-    .filter((c) => c.kind !== 'chest' && s.tiles[c.at]?.revealed && !done.has(doneKey(s, c.id)) && inGrid(s.inv, lootGrid(c.id)).length)
+    .filter((c) => c.kind !== 'rewardChest' && s.tiles[c.at]?.revealed && !done.has(doneKey(s, c.id)) && inGrid(s.inv, lootGrid(c.id)).length)
     .map((c) => c.at);
   const k = nearest(sacks) ?? (s.prep ? undefined : nearest([...doors]));
   return k ? parseKey(k) : null;
@@ -453,10 +457,10 @@ function greedyAction(s: GameState): Action | null {
     .find(({ t, a, i }) => a.effect.heal && s.hero.hp <= s.hero.maxHp - a.effect.heal && !whyNotUseItem(s, t.uid, i));
   if (heal) return { type: 'useItem', uid: heal.t.uid, ability: heal.i };
   // Finish the move on a sack worth looting, so it can be opened.
-  const under = Object.values(s.containers).find((c) => c.kind !== 'chest' && same(parseKey(c.at), s.hero.at) && !done.has(doneKey(s, c.id)));
+  const under = Object.values(s.containers).find((c) => c.kind !== 'rewardChest' && same(parseKey(c.at), s.hero.at) && !done.has(doneKey(s, c.id)));
   if (under && s.moving) return { type: 'stopMoving' };
   for (const c of openable(s)) {
-    if (c.kind === 'chest' || done.has(doneKey(s, c.id))) continue;
+    if (c.kind === 'rewardChest' || done.has(doneKey(s, c.id))) continue;
     const a = greedyLoot(s, c.id);
     if (a) return a;
   }
@@ -468,6 +472,9 @@ function equipAction(s: GameState): Action | null {
   const pool = [...spare(s), ...openable(s).flatMap((c) => inGrid(s.inv, lootGrid(c.id)))].sort((a, b) => worthOf(b) - worthOf(a));
   for (const slot of Object.keys(SLOTS) as Slot[]) {
     if (slot === 'deckbox' || inSlot(s.inv, slot)) continue;
+    // A two-handed item in the other hand fills this one too. Equipping here would swap it out, forever.
+    const other = otherHand(s.inv, slot);
+    if (other && GEAR[other.gear].twoHanded) continue;
     const t = pool.find((x) => (SLOTS[slot].takes as readonly string[]).includes(GEAR[x.gear].kind) && !whyNotItem(s, x.uid, { slot }));
     if (t) return { type: 'moveItem', uid: t.uid, to: { slot } };
   }

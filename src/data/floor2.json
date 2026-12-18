@@ -3,7 +3,7 @@
   "prepRoom": true,
   "legend": {
     "S": "start", "E": "extraction", "D": "door", "#": "obstacle", "~": "difficult",
-    "^": "trap", "$": "cache", ".": "floor", " ": "wall", "h": "husk", "a": "arbalist",
+    "^": "trap", "$": "chest", ".": "floor", " ": "wall", "h": "husk", "a": "arbalist",
     "R": "reward", "M": "mender"
   },
   "rows": [

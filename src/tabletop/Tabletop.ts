@@ -43,7 +43,7 @@ export class Tabletop {
     this.pieces = new Pieces(this.layer, this.clock, (p) => this.camera.toScreen(p, this.stage.canvas));
     this.stage.scene.add(this.board.root, this.pieces.root);
     // The sun's shadows cover whatever the camera frames.
-    this.camera.onFramed = (centre, size) => this.stage.lightArea(centre, size);
+    this.camera.onFramed = (center, size) => this.stage.lightArea(center, size);
     this.listen(this.stage.canvas);
     this.clock.start((ms, now) => {
       this.camera.fit(ms);

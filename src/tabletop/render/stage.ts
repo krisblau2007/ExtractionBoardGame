@@ -38,10 +38,10 @@ export class Stage {
     return this.renderer.domElement;
   }
 
-  /** Points the sun's shadows at a square of the table around `centre`, `size` from its middle to each side. */
-  lightArea(centre: THREE.Vector3, size: number) {
-    this.sun.position.set(centre.x - 8, 18, centre.z + 6);
-    this.sun.target.position.copy(centre);
+  /** Points the sun's shadows at a square of the table around `center`, `size` from its middle to each side. */
+  lightArea(center: THREE.Vector3, size: number) {
+    this.sun.position.set(center.x - 8, 18, center.z + 6);
+    this.sun.target.position.copy(center);
     Object.assign(this.sun.shadow.camera, { left: -size, right: size, top: size, bottom: -size, near: 1, far: 60 });
     this.sun.shadow.camera.updateProjectionMatrix();
   }

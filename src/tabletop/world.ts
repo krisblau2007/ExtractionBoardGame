@@ -2,12 +2,12 @@ import * as THREE from 'three';
 import { round, type Hex } from '../engine/hex';
 
 /**
- * Where things are on the table. Hexes are 1 across from centre to corner; the tops of the tiles are at height 0.
+ * Where things are on the table. Hexes are 1 across from center to corner; the tops of the tiles are at height 0.
  * x runs east and z runs south, so a row further down the map is nearer the camera.
  */
 
 export const SQ3 = Math.sqrt(3);
-/** Miniatures are modelled about 1 tall, then scaled up to suit the hexes. */
+/** Miniatures are modeled about 1 tall, then scaled up to suit the hexes. */
 export const MINI_SCALE = 1.45;
 /** Height of the health bar above a hex. */
 export const TAG_HEIGHT = 1.12 * MINI_SCALE + 0.05;

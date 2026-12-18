@@ -1,6 +1,6 @@
 {
-  "kinds": ["chest", "shop", "shrine"],
-  "chest": { "lootPool": "prep-chest" },
+  "kinds": ["rewardChest", "shop", "shrine"],
+  "rewardChest": { "lootPool": "reward-chest" },
   "shop": { "lootPool": "prep-shop" },
   "shrine": { "heal": 6 },
   "mender": { "heal": 3, "healPrice": 3, "cardPrice": 5, "priceStep": 2 }

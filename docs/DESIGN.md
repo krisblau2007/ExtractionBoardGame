@@ -55,6 +55,10 @@ deck, give items or money, or let the player spend money.
   room.
 - As soon as someone steps on the door, the free move is removed from all decks. Once
   all players have left, the prep room disappears from the map.
+- A player who already chose the free move that round keeps it: they take their turn
+  with it as normal, even if someone stepped on the door earlier in the round. Only
+  choosing it again is gone. (Kris, 17 December 2026. In solo play this means the
+  hero can finish the free move after stepping on the door.)
 - Stepping on the door asks "are you sure?" first, but only if the player never
   interacted with the reward (opened the chest, or opened the shop or shrine).
 - Waiting out buffs and debuffs with the free move is fine. Outside the prep room,
@@ -114,17 +118,37 @@ Start with 3 levels.
 - Running out of cards is meant to be punishing. Players last longer as they improve
   their character: unlocking a larger hand limit and getting better cards.
 
+**Changed 17 December 2026:**
+- Level-up choices are not final. The player can swap them whenever they like, for
+  more variety in builds.
+- The character's level still limits what goes in the deckbox. Its slots are tiered,
+  as the stash shows on empty slots (written "Lvl" to save space):
+  - Level 2: one slot "Lvl 2 or less class or found card", the rest "Lvl 1".
+  - Level 3: "Lvl 3 or less", then "Lvl 2 or less", the rest "Lvl 1".
+  - Each later level adds one tier at the top in the same way. Every slot after the
+    "Lvl 2 or less" one says "Lvl 1 class or found card".
+  - So at level 3 the player cannot bring two level 3 cards.
+- Found cards have no level limit. The player can bring any found card, whatever
+  its rarity, and takes the risk of losing it.
+- On reaching a level, every card offered at it is unlocked to swap between. (A
+  different choice on levelling up will be added later.)
+- Swapping happens at the stash, between runs.
+- The slots are a limit that the deckbox sorts for the player, not fixed places to
+  drop a card.
+- The 7 class card limit stays.
+- How experience leads to levels is left for later.
+
 ### Stash and inventory
 Start with the basic functionality. Balance and specifics come after it works.
 - Items in the stash are always safe.
 - A grid inventory, as in Escape From Tarkov or Dark and Darker. Items take up
   different sizes, for example a shortsword 1x3 and a warmaul 2x5.
 - Click and hold an item to pick it up, press R while holding it to rotate it, and
-  drop it to move it. This is also how the stash is reorganised.
+  drop it to move it. This is also how the stash is reorganized.
 - An equipment slot for a backpack. Backpacks come in different sizes and hold more
   or fewer items.
 - Equipment slots: 2 hands (weapons, shields and other held items), boots, body
-  armour, helmet, 2 rings and an amulet, as well as the backpack and deckbox. More
+  armor, helmet, 2 rings and an amulet, as well as the backpack and deckbox. More
   item types will come.
 - Pockets: a very small item storage that is always available, like Escape From
   Tarkov's pockets. What is in them is lost on a failed run. (Kris may add a safe
@@ -139,11 +163,18 @@ Start with the basic functionality. Balance and specifics come after it works.
 - Coins are an item. Up to 99 stack in one space. Other items do not stack.
 - Loot pools are a separate data file ([lootpools.json](../src/data/lootpools.json)).
   Enemies, chests and shops name the pool they roll from. A pool has: coins min and
-  max, number of drops min and max, a rarity improvement, a loot list and a card list.
-- The loot list holds item kinds (such as weapon, ring or card), each with a
-  likeliness. A drop picks a kind by likeliness, then an item of that kind. For
-  "card", it picks from the pool's own card list.
+  max, a rarity improvement, a list of slots and a card list.
+- **Slots (17 December 2026):** every drop is a slot with its own odds, so each kind
+  of container can feel different. Coins are one slot. In a chest, one slot is likely
+  to be gear and another likely to be a trinket.
+- Everything is written as a chance, from 0 to 1. A slot has a chance of holding
+  anything, and a table of item kinds (such as weapon, ring or card), each with the
+  chance that the slot is that kind. A slot's kind chances add up to 1. The drop then
+  picks an item of that kind. For "card", it picks from the pool's own card list.
 - Items and cards have a rarity, and rarity sets how likely each drop is.
+- Both chests are called chests: the floor's supply chest (kind and pool "chest", was
+  "cache") and the prep room's reward chest (kind "rewardChest", pool "reward-chest", was
+  "chest" and "prep-chest").
 - A dead enemy drops a loot sack holding a roll from its pool. If the spot already
   has a loot container or cannot be reached, the sack goes on the nearest open hex.
 - The player opens a sack by standing on it, once their move is finished, and
@@ -156,7 +187,7 @@ Start with the basic functionality. Balance and specifics come after it works.
 - The inventory can also be opened at any time during a run, to compare and equip.
 - Gear can be swapped or taken off only before playing a card. Mid-turn, an item can
   only go into an empty slot.
-- Armour that raises maximum health raises current health by the same amount.
+- Armor that raises maximum health raises current health by the same amount.
 - Sleeves can be put on cards and taken off during a run, under the same rule as
   swapping gear: only before playing a card.
 - Items will have persistent effects, "exhaustion" effects that reset on a long rest,
@@ -228,12 +259,24 @@ Still being worked out with Kris; see "Open questions".
 - To negate the damage from a single attack, the player can lose one card from
   their hand or two from their discards.
 
+### Rests (17 December 2026)
+- Both rests ask the player to confirm before they start.
+- **Cleanse:** removes all debuffs from a unit. Buffs stay.
+- **Long rest:** takes the player's turn. On the rest turn, in this order: cleanse,
+  heal 2, then the player chooses which discarded card to lose. The choice is made
+  on the rest turn, not when committing to the rest, since how the round plays out
+  can change it.
+- **Short rest:** a random discarded card is drawn and shown. The player either
+  confirms losing it, or redraws a different card (never the one shown) for health.
+  The first redraw costs 1, the second 2, the third 3 (6 in all), and so on. The
+  redraw stays available until the player confirms.
+
 ### Modifier draws (17 December 2026)
 - Every attack shows its modifier draw: the attack, the card drawn, and the total.
 - A ranged attack at an adjacent target has disadvantage: two modifiers are drawn
   and the worse is used. Advantage draws two and uses the better.
 - The game picks the card for monsters and allies. The player picks their own card,
-  since a lower one may sometimes suit them better (for a quest, or to favour an
+  since a lower one may sometimes suit them better (for a quest, or to favor an
   effect over damage).
 - When a monster attacks the player with disadvantage, the player picks which card
   it uses.
@@ -258,7 +301,7 @@ loads cards, enemies and maps from data files.
   camera. Part of the appeal is seeing the characters, so they should look good up
   close.
 - Only the rarest gear changes how the hero's miniature looks, for now. Each item
-  changes the part of the model it is worn on. A colour change is the placeholder.
+  changes the part of the model it is worn on. A color change is the placeholder.
 - Every character and model must be an original design. Check each new design
   against existing IP (especially Warhammer 40k): if someone who knows the original
   would say "that's a [thing]", it is too close. Same genre is fine; the same look
@@ -303,7 +346,7 @@ something. Abilities are spent (back after a long rest), lost (back only when
 restored) or used up (consumables). Servo Greaves (+1 move) and Bastion Plate
 (+3 health) are permanent, and show on the cards. Abilities are used from an Items
 section in the bottom row, beside the cards, which shows only what can be used at
-that moment (Kris's rule). Items that work "when attacked" (shields, armour, Iron
+that moment (Kris's rule). Items that work "when attacked" (shields, armor, Iron
 Cap, Bulwark Charge) appear there when an attack is about to hit. The inventory
 window shows what is spent, lost or partly used, on the item tiles and in an "Item
 effects" summary. Consumables work only from the belt, a new
@@ -315,7 +358,7 @@ in place of the 2D PixiJS board, behind the same interface, so the rules and men
 did not change. It has three parts that never talk to each other directly:
 - `board/` is the map: tiles, walls, doors, objects, loot and highlights.
 - `pieces/` is the miniatures: figures, animations, health bars and effects.
-- `render/` is what both are drawn with: the renderer, lights, colours and materials.
+- `render/` is what both are drawn with: the renderer, lights, colors and materials.
 
 `Tabletop.ts` sits above them. It is what the interface talks to, and it passes each
 part what it needs. Tiles are raised hexes on a dark table. The map's edges have low walls,
@@ -327,9 +370,17 @@ Arbalist a hooded crossbow figure. They hop from hex to hex, lunge to attack, fl
 when hit and topple when they die. Health bars, effect icons and damage numbers are
 HTML over the board, so they stay sharp.
 
+**Levels (first part):** the character has a level, saved with the stash. Each
+level unlocks its class cards, and the deckbox takes them by the tiered slots above.
+The deckbox section shows the level, a "Class · Lvl N" tag on each class card, and on
+each empty slot what can still go in. A debug "Gain a level" button stands in for
+experience. Rules are in [src/engine/stash.ts](../src/engine/stash.ts) (`slotTiers`,
+`tiersFit`, `deckboxSlots`, `gainLevel`), and the cards each level unlocks are in
+[hero.json](../src/data/hero.json).
+
 **Not built:** saving during a run (closing the browser mid-run cancels the run, as
 if it never happened), outpost, sleeve containers, shop floors, buying at the
-outpost, elements, allies, levelling up, keeping
+outpost, elements, allies, gaining levels from experience, keeping
 experience, choosing to extract or go deeper, hosting.
 
 ### Choices made while building the stash
@@ -367,7 +418,7 @@ Kris has not ruled on these, so they can change.
   then the total appears. The last draw stays on show until the next one.
 - Below the draw are both decks: cards left, cards discarded, and a note when a deck
   will be shuffled at the end of the round.
-- The player chooses whenever the choice is in their favour: their own attack with
+- The player chooses whenever the choice is in their favor: their own attack with
   advantage, and a monster's attack on them with disadvantage. Their own attack with
   disadvantage always uses the worse card, since choosing would cancel it. A monster's
   attack with advantage uses the better card for it.
@@ -376,7 +427,7 @@ Kris has not ruled on these, so they can change.
 - Advantage and disadvantage together cancel out, as in Frosthaven.
 - Nothing gives advantage yet. An attack gets it with `"advantage": true` in
   [cards.json](../src/data/cards.json).
-- While aiming an attack, targets are labelled "▼ Disadvantage" or "▲ Advantage" above
+- While aiming an attack, targets are labeled "▼ Disadvantage" or "▲ Advantage" above
   their health bar, and the hint says why.
 - Both cards drawn count: a x2 or x0 that was drawn but not used still shuffles the deck.
 - An empty deck is shuffled at once.
@@ -385,17 +436,17 @@ Kris has not ruled on these, so they can change.
 ### Choices made while building the 3D board
 Kris has not ruled on these, so they can change.
 - "Rarest" means epic and legendary. Epic gear turns its part purple and legendary
-  gold, metallic, matching the rarity edge colours on item tiles.
-- Parts: helmet the head, body armour the torso, boots the legs, the first hand the
+  gold, metallic, matching the rarity edge colors on item tiles.
+- Parts: helmet the head, body armor the torso, boots the legs, the first hand the
   right arm and blade, the second hand the left arm, the amulet a gem on the chest.
   A two-handed item covers both arms. Rings have no part yet.
 - The camera looks down at 56 degrees from the south and frames every revealed hex,
   as the 2D board did. It cannot be turned or zoomed.
 - Enemies turn to face the hero. The hero faces the way it last moved or attacked.
-- Loot sacks and caches are drawn large, with a faint gold ring, in the middle of their
+- Loot sacks and supply chests are drawn large, with a faint gold ring, in the middle of their
   hex. They move to the edge of the hex while a miniature stands there, so it does
   not hide them. (Kris found them too small and hard to see at the edge.)
-- Notes on free models, licences and how to fit them are in
+- Notes on free models, licenses and how to fit them are in
   [MODELDESIGN.md](MODELDESIGN.md).
 
 ### Floors
@@ -423,6 +474,22 @@ Kris has not ruled on these, so they can change.
   can still be used. It also finishes the move, so a loot sack underfoot can then be
   opened. It never ends the turn, not even with the free move in a prep room.
 
+### Choices made while building rests
+Kris has not ruled on these, so they can change.
+- Exposed is the only debuff so far, so it is all a cleanse removes. New effects
+  join the list of debuffs (`DEBUFFS` in game.ts) to be cleansed.
+- The long rest also refreshes spent items on the rest turn, after the heal, as it
+  did before.
+- While resting, discards can still be spent to negate attacks, since no card is set
+  aside any more. If that leaves one discard by the rest turn, it is lost without
+  asking. If it leaves none, nothing is lost or recovered.
+- A short rest cannot be cancelled once its card is drawn. Otherwise the player could
+  look, cancel and rest again for a free redraw.
+- A redraw that would bring health to 0 is not offered: its button is grayed out and
+  says why.
+- The redraw cost is health lost directly, not an attack, so shields do not reduce it.
+- In the dev build, `window.game.act` plays an action, for testing in the browser.
+
 ### Choices made while building items
 Kris has not ruled on these, so they can change.
 - An attack, range or move boost from an item applies to the hero's next attack or
@@ -446,19 +513,50 @@ Kris has not ruled on these, so they can change.
   it, entering the dungeon or reloading the page puts unsold items back. The
   starting deckbox, coins, and backpacks, belts or deckboxes with something in them
   cannot be sold.
-- The belt slot sits between the hands, below the body armour, and a ring slot is
+- The belt slot sits between the hands, below the body armor, and a ring slot is
   on each side of the boots (Kris's layout). That took the deckbox's place beside the
   boots, so the deckbox slot moved to the top right, beside the helmet.
 - The backpack slot sits with the pockets: pockets, then the belt's slots, then the
   backpack slot, then the backpack's space (Kris's layout).
 - Coin drops were not raised, so most shop items cost more than a run brings in.
 
+### Choices made while building levels
+Kris has not ruled on these, so they can change.
+- The highest level is 3 for now (`maxLevel` in hero.json).
+- Four placeholder class cards, two per level. Their names and numbers are first
+  guesses:
+  - Level 2: Grapple Hook (Attack 3 range 2; Move 3, Shield 1) and Scrap Bulwark
+    (Attack 1, Shield 2; Move 3, Heal 2).
+  - Level 3: Arc Discharge (Attack 3 on all enemies in range 2, lost; Move 4) and
+    Reforged Aegis (Attack 4, Shield 2; Move 3, Heal 3, lost).
+- A lower card may use a higher slot. At level 3, two level 2 cards fit: one in the
+  "Lvl 3 or less" slot, one in the "Lvl 2 or less".
+- Sorting: class cards take the lowest slot that fits them, highest level first.
+  Found cards then take the lowest slots left. The empty slots that remain are shown,
+  highest first. Once 7 class cards are in, they read "Found card only".
+- The class card list below the deckbox is sorted highest level first. Cards that
+  cannot go in right now are grayed out and moved to the end (Kris's rule).
+- A found card can fill a higher slot when the lower ones are full. Taking a class
+  card out frees that slot again.
+- A card that cannot go in says why when hovered, such as "Your deckbox has no slot
+  left for a level 3 card. Take out a class card of level 3 or higher first."
+- Saves from before levels start at level 1.
+- With 11 class cards, the class card list is two rows tall, so on a short window
+  the stash screen scrolls.
+
 ### Choices made while building loot
 Kris has not ruled on these, so they can change.
 - No separate item kind file: a kind's items are every item in gear.json with that
   kind, except the starting deckbox. A new item joins every pool that lists its kind.
-- Within the kind picked, rarity decides. Likeliness is relative: an entry with 2
-  comes up twice as often as one with 1. Every entry starts at 1.
+- Within the kind picked, rarity decides.
+- The tests check every slot: a chance above 0 and at most 1, kinds that have items,
+  and kind chances that add up to exactly 1. A mistake names the pool and slot.
+- A slot has a `name` to read the file by (such as "gear" or "trinket"). It has no
+  effect on the game.
+- A slot can have a `count` (Kris, 17 December 2026): the number of times it is tried,
+  1 if left out. Each try rolls the chance again, so a slot at 0.5 with a count of 4
+  gives 0 to 4 drops, 2 on average. The tests check that a count is a whole number,
+  1 or more.
 - During a run, a sleeve taken off goes to the backpack, then the pockets (Shift+click,
   as at the stash). With no room, it stays on.
 - Rarities and their weights are in [rules.json](../src/data/rules.json): common 100,
@@ -470,21 +568,51 @@ Kris has not ruled on these, so they can change.
 - Shop prices are twice the sell value (`shopMarkup` in rules.json). The shop rolls 3 different
   things from its own pool. What is bought goes in the backpack or pockets, and
   cannot be bought without room.
-- The prep room chest uses a pool with a rarity improvement of 1.
-- The supply caches on floors ($ on the maps) are loot containers too, with their
-  own pool.
-- Sacks hold 5x5, caches 4x4 and chests 6x6, so everything rolled fits.
+- The supply chests on floors ($ on the maps) are loot containers too. They are stood
+  on to open, and disappear once empty. The reward chest is opened from beside it, and
+  stays.
+- Chests are meant to feel special next to enemy sacks (Kris's request, 17 December
+  2026). Each step up holds about four times the value of the one below, and always
+  has at least one item. Measured over 20,000 rolls of each pool:
+
+  | Container | Coins | Items | Gear | Trinkets | No item | Value | Rare or better | Epic or better |
+  |---|---|---|---|---|---|---|---|---|
+  | Enemy sack | 1.5 to 2.5 | 0.5 | 0.3 | 0.06 | 50% | 6 to 7 | 3% | under 1% |
+  | Supply chest | 6 | 1.5 | 1.05 | 0.35 | 0% | 31 | 31% | 5% |
+  | Reward chest | 9 | 2.5 | 1.3 | 0.75 | 0% | 60 | 68% | 21% |
+
+  ("Gear" is what is worn or held. Not consumables, trinkets, cards or sleeves.)
+- Supply chest: 4 to 8 coins, rarity improvement 0.35.
+  - Gear slot: always holds something. 90% gear (weapons and body armor 0.15 each;
+    helmets, boots, held items, belts and backpacks 0.12; amulets and rings 0.05).
+  - Trinket slot: holds something half the time. Trinket 0.7, consumable 0.1, and
+    card, sleeve, ring and amulet 0.05 each.
+- Reward chest: 6 to 12 coins, rarity improvement 0.75.
+  - Gear slot: always, all gear, deckboxes included.
+  - Trinket slot: always. Trinket 0.7, and consumable, card and sleeve 0.1 each.
+  - A third slot of anything, about evenly: half the time.
+- Enemy sacks are one slot at 0.5. The prep room shop is one slot at 1 with a count of
+  3, 0.1 for each of its ten kinds, and never offers the same item twice.
+- Trinkets are worth the most per space, so the trinket slot raised the chests' value
+  by about 10 to 15% over the version without slots.
+- An earlier version (same day) had a pool-wide loot list of relative weights
+  ("likeliness") that slots could "favor". Each slot now has its own table instead
+  (Kris's choice), and the numbers are true odds.
+- The loot report has a "Loot pools" table with these numbers, including gear and
+  trinkets per roll, worked out again from lootpools.json each time it runs.
+- Sacks and supply chests hold 5x5 and reward chests 6x6, so everything rolled
+  fits. (Supply chests were 4x4, which a warmaul did not fit in.)
 - A sack can also be opened before playing a card, if the hero is already on it.
 - The prep room chest is opened from the hex beside it, like the other prep room
   objects, and does not interrupt a move. (Kris's rule.)
-- Partway through a move, a sack's or cache's button reads "Open {name} and end
+- Partway through a move, a sack's or supply chest's button reads "Open {name} and end
   movement". It ends the move and opens the window in one click.
 - Only one copy of a card can be in a deckbox.
-- Taking armour off lowers health by the same amount it added, but never below 1.
+- Taking armor off lowers health by the same amount it added, but never below 1.
   So taking it off and on again never heals.
 - The deckbox cannot be swapped during a run, and class cards cannot be taken out.
 - An empty sack also disappears when the turn ends.
-- Item tiles have a coloured edge by rarity: green uncommon, blue rare, purple epic,
+- Item tiles have a colored edge by rarity: green uncommon, blue rare, purple epic,
   orange legendary. The tooltip names the rarity.
 
 ### Difficulty
@@ -500,7 +628,7 @@ came from chests no longer giving an item automatically.
 Kris wants it quick and easy for now, to keep testing fast.
 
 ### Loot bot
-A second bot style, for tuning loot. It opens every door, empties every sack, cache
+A second bot style, for tuning loot. It opens every door, empties every sack, chest
 and chest it can reach, equips anything that fits an empty slot, puts consumables
 on its belt, drops its cheapest loot for anything worth more, uses heals and
 shields, and buys the most valuable thing it can afford. It heads for the exit only
@@ -512,6 +640,18 @@ folder is not saved in git.
 First report (16 December 2026, 200 runs): 54% extracted, 46% ran out of cards. It
 ended with about 60 coins' worth of loot, 17 of it coins. Of the items held: 642
 common, 450 uncommon, 76 rare, 9 epic, 1 legendary.
+After the better chests (17 December 2026, 200 runs): 63% extracted, 37%
+ran out of cards. It ended with about 131 coins' worth of loot, 23 of it coins. Of
+the items held: 943 common, 617 uncommon, 258 rare, 43 epic, 5 legendary.
+With loot slots (17 December 2026, 200 runs): 62% extracted, 38% ran out of cards.
+It ended with about 126 coins' worth, 22 of it coins. Of the items held: 961 common,
+559 uncommon, 244 rare, 25 epic, 8 legendary. Chests roll more gear now, which the
+bot equips or drops for better finds.
+With a table per slot (17 December 2026, 200 runs): 65% extracted, 34% ran out of
+cards, about 135 coins' worth carried. Of the items held: 958 common, 529 uncommon,
+286 rare, 30 epic, 6 legendary. (Within normal variation of the run before.)
+The bot never fills a hand while the other holds a two-handed item. Two warmauls in
+one chest had it swapping them forever.
 
 ## Open questions
 1. How often should extraction be offered once there are more than two floors?
@@ -530,6 +670,8 @@ common, 450 uncommon, 76 rare, 9 epic, 1 legendary.
 9. Are harder dungeons open to everyone from the start, or unlocked (by level, or by
    extracting from the end of the dungeon before)?
 10. How many floors per dungeon, and how many rooms per floor? (See "Proposed".)
+11. What are the real level 2 and level 3 class cards? The four in the game are
+    placeholders (see "Choices made while building levels").
 
 ## Proposed
 - Extraction point every 3 floors, at about 8 turns per floor. (Floor 1 currently
@@ -562,10 +704,14 @@ painted-miniature look) and an original look for the setting and the hero, befor
 real models replace the placeholders.
 
 ### 4. Levels and outpost
-- Levels 1 to 3, with a choice of class cards at each new level.
+- Levels 1 to 3, with a choice of class cards at each new level. Done: the tiered
+  deckbox, unlocking, and swapping at the stash. Still to come: experience leading
+  to levels, the choice made on levelling up, and the real level 2 and 3 cards.
 - The outpost: not planned yet.
 
 ### Later
+Class card selection may move to its own window at the stash, once the list grows
+(Kris, 17 December 2026). For now it scrolls.
 Class summaries: for each class, a little lore, a description of its gameplay
 theme, and the kinds of items it prefers. Items will then be matched to classes.
 Deckboxes (idea, not decided): any class can use any deckbox. A deckbox holds X + Y

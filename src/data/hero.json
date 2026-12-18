@@ -7,5 +7,7 @@
   "longRestHeal": 2,
   "longRestInitiative": 99,
   "classCardLimit": 7,
+  "maxLevel": 3,
+  "levelCards": { "2": ["grapple-hook", "scrap-bulwark"], "3": ["arc-discharge", "reforged-aegis"] },
   "deck": ["rivet-lance", "arc-crossbow", "bulwark-surge", "thruster-leap", "overcharged-maul", "emergency-seal", "sweeping-glaive"]
 }

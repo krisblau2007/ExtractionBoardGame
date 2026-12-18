@@ -23,6 +23,7 @@ export function newRun(seed: number, kit: Profile = packForRun(newProfile())): G
     heroMods: { draw: [], discard: [], reshuffle: false },
     enemyMods: { draw: [], discard: [], reshuffle: false },
     picking: null,
+    shortRest: null,
     enemyDecks: {}, enemyActions: {},
     acting: null, queue: [], then: null, incoming: null, log: [], events: [],
     itemUse: {}, boost: noBoost(),
@@ -57,7 +58,7 @@ function enterFloor(s: GameState, index: number) {
       s.tiles[key(at)].kind = 'object';
       s.objects[key(at)] = what === 'mender' ? { kind: 'mender' } : newReward(s);
     }
-    if (what === 'cache') addContainer(s, 'cache', 'Supply cache', key(at), 'cache');
+    if (what === 'chest') addContainer(s, 'chest', 'Supply chest', key(at), 'chest');
     const type = ENEMIES[what];
     if (type) s.hidden.push({ id: `${index}-${what}-${s.hidden.length + 1}`, type: what, at, hp: type.hp, maxHp: type.hp, effects: [] });
   }));
@@ -79,7 +80,10 @@ export function apply(prev: GameState, action: Action): GameState {
   switch (action.type) {
     case 'playCard': playCard(s, action.card); break;
     case 'shortRest': shortRest(s); break;
-    case 'longRest': longRest(s, action.lose); break;
+    case 'shortRestRedraw': shortRestRedraw(s); break;
+    case 'shortRestConfirm': shortRestConfirm(s); break;
+    case 'longRest': longRest(s); break;
+    case 'restLose': restLose(s, action.card); break;
     case 'attack': heroAttack(s, action.basic, action.target); break;
     case 'move': heroMove(s, action.basic, action.to); break;
     case 'stopMoving': stopMoving(s); break;
@@ -158,7 +162,7 @@ export const menderPrice = (s: GameState, what: 'heal' | 'card') =>
 
 /** Who acts when this round, fastest first. */
 export function turnOrder(s: GameState): Turn[] {
-  const resting = s.then === 'finishRest';
+  const resting = s.then === 'finishRest' || s.phase === 'rest';
   // While slower enemies act, the played card is already on top of the discards or lost cards.
   const played = s.active ?? s.played;
   const card = played ? CARDS[played] : null;
@@ -200,23 +204,54 @@ function playCard(s: GameState, id: string) {
   enemiesAct(s, (i) => i < CARDS[id].initiative, 'heroTurn');
 }
 
+/** Starts a short rest: draws a random discarded card to lose, shown to the player before it is lost. */
 function shortRest(s: GameState) {
   need(canRest(s), 'You need two discarded cards to rest.');
-  const gone = s.discard[pick(s, s.discard.length)];
-  s.discard = s.discard.filter((c) => c !== gone);
-  s.lost.push(gone);
-  recover(s);
-  say(s, `Short rest: ${CARDS[gone].name} is lost.`);
+  const card = s.discard[pick(s, s.discard.length)];
+  s.shortRest = { card, redraws: 0 };
+  s.phase = 'shortRest';
+  say(s, `Short rest: ${CARDS[card].name} is drawn to be lost.`);
 }
 
-function longRest(s: GameState, gone: string) {
+/** Health the next short rest redraw costs: 1, then 2, then 3, and so on. */
+export const redrawCost = (s: GameState) => (s.shortRest?.redraws ?? 0) + 1;
+
+/** Why the player cannot redraw now, or null. A redraw may not kill the hero. */
+export function whyNotRedraw(s: GameState): string | null {
+  if (s.phase !== 'shortRest' || !s.shortRest) return 'You are not taking a short rest.';
+  if (redrawCost(s) >= s.hero.hp) return `A redraw costs ${redrawCost(s)} health, which would kill you.`;
+  return null;
+}
+
+/** Pays health to draw a different discarded card to lose. The card shown is never drawn again straight away. */
+function shortRestRedraw(s: GameState) {
+  const why = whyNotRedraw(s);
+  need(!why, why ?? '');
+  const rest = s.shortRest!;
+  const cost = redrawCost(s);
+  hurtHero(s, cost);
+  const others = s.discard.filter((c) => c !== rest.card);
+  rest.card = others[pick(s, others.length)];
+  rest.redraws++;
+  say(s, `You pay ${cost} health to redraw: ${CARDS[rest.card].name} is drawn to be lost.`);
+}
+
+/** Loses the card drawn and recovers the other discards. A short rest does not use the turn. */
+function shortRestConfirm(s: GameState) {
+  need(s.phase === 'shortRest' && !!s.shortRest, 'You are not taking a short rest.');
+  const { card } = s.shortRest!;
+  s.discard = s.discard.filter((c) => c !== card);
+  s.lost.push(card);
+  recover(s);
+  s.shortRest = null;
+  s.phase = 'choose';
+  say(s, `Short rest: ${CARDS[card].name} is lost.`);
+}
+
+/** Commits to a long rest. Everything it does happens on the rest turn, at its initiative, after the enemies act. */
+function longRest(s: GameState) {
   need(canRest(s), 'You need two discarded cards to rest.');
-  need(s.discard.includes(gone), 'Choose a discarded card to lose.');
   say(s, `Round ${s.round}: you take a long rest.`);
-  // Set aside first, so it cannot also be spent to negate an attack.
-  s.discard = s.discard.filter((c) => c !== gone);
-  s.lost.push(gone);
-  say(s, `${CARDS[gone].name} is lost.`);
   drawEnemyActions(s);
   s.then = 'finishRest';
   s.events.push({ t: 'order', order: turnOrder(s) });
@@ -377,7 +412,7 @@ export function rewardLeftBehind(s: GameState, basic: boolean, to: Hex): ObjectK
 function leavePrepRoom(s: GameState) {
   s.prep = false;
   s.objects = {};
-  for (const c of Object.values(s.containers)) if (c.kind === 'chest') removeContainer(s, c.id);
+  for (const c of Object.values(s.containers)) if (c.kind === 'rewardChest') removeContainer(s, c.id);
   for (const [k, t] of Object.entries(s.tiles)) if (t.revealed && k !== key(s.hero.at)) delete s.tiles[k];
   say(s, 'The prep room closes behind you.');
 }
@@ -461,10 +496,10 @@ function objectHere(s: GameState, kind: ObjectKind): PrepObject {
 
 /** Rolls the chest's loot into a container, which the player then looks through. */
 function openChest(s: GameState) {
-  const k = Object.keys(s.objects).find((o) => s.objects[o].kind === 'chest' && canUse(s, o));
-  const chest = objectHere(s, 'chest');
+  const k = Object.keys(s.objects).find((o) => s.objects[o].kind === 'rewardChest' && canUse(s, o));
+  const chest = objectHere(s, 'rewardChest');
   chest.used = true;
-  chest.container = addContainer(s, 'chest', `Floor ${s.floor + 1} reward chest`, k!, REWARDS.chest.lootPool, true)?.id;
+  chest.container = addContainer(s, 'rewardChest', `Floor ${s.floor + 1} reward chest`, k!, REWARDS.rewardChest.lootPool, true)?.id;
   say(s, 'You open the chest.');
 }
 
@@ -498,7 +533,7 @@ export const lootGrid = (id: string) => `loot:${id}`;
 const containerOfGrid = (grid: string | null) => (grid?.startsWith('loot:') ? grid.slice(5) : null);
 
 /**
- * Rolls a pool into a new container at hex `at`. A sack or cache with nothing in it is not made. `keep`
+ * Rolls a pool into a new container at hex `at`. A sack or chest with nothing in it is not made. `keep`
  * makes it even when empty, as for a chest, which stays on the map either way.
  */
 function addContainer(s: GameState, kind: LootContainer['kind'], name: string, at: string, pool: string, keep = false): LootContainer | null {
@@ -550,25 +585,25 @@ function dropSpot(s: GameState, from: Hex): string {
 }
 
 /**
- * The hero can look in a container on their turn: standing on a sack or cache once any move is finished,
+ * The hero can look in a container on their turn: standing on a sack or chest once any move is finished,
  * or beside the prep room chest at any time, without interrupting a move, like the other prep room objects.
  */
-export const canOpen = (s: GameState, id: string) => (!s.moving || s.containers[id]?.kind === 'chest') && inReachOf(s, id);
+export const canOpen = (s: GameState, id: string) => (!s.moving || s.containers[id]?.kind === 'rewardChest') && inReachOf(s, id);
 
 /** Whether the hero is at the container on their turn, finished moving or not. */
 export function inReachOf(s: GameState, id: string): boolean {
   const c = s.containers[id];
   if (!c || !(s.phase === 'choose' || s.phase === 'act')) return false;
-  return distance(parseKey(c.at), s.hero.at) === (c.kind === 'chest' ? 1 : 0);
+  return distance(parseKey(c.at), s.hero.at) === (c.kind === 'rewardChest' ? 1 : 0);
 }
 
 /** Containers the hero is at, so they can open them, ending their move first if needed. */
 export const openable = (s: GameState) => Object.values(s.containers).filter((c) => inReachOf(s, c.id));
 
-/** Opens a sack's or cache's window. Partway through a move, this ends the move. A chest does not need it. */
+/** Opens a sack's or chest's window. Partway through a move, this ends the move. A reward chest does not need it. */
 function openLoot(s: GameState, id: string) {
   need(inReachOf(s, id), 'You are not at that container.');
-  if (s.moving && s.containers[id].kind !== 'chest') stopMoving(s);
+  if (s.moving && s.containers[id].kind !== 'rewardChest') stopMoving(s);
 }
 
 
@@ -784,10 +819,10 @@ function unsleeveCard(s: GameState, card: string) {
   s.inv = removeSleeve(s.inv, card);
 }
 
-/** An emptied sack or cache disappears once its window closes, or when the turn ends. A chest stays. */
+/** An emptied sack or chest disappears once its window closes, or when the turn ends. A reward chest stays. */
 function clearEmpty(s: GameState) {
   for (const c of Object.values(s.containers)) {
-    if (c.kind !== 'chest' && !inGrid(s.inv, lootGrid(c.id)).length) removeContainer(s, c.id);
+    if (c.kind !== 'rewardChest' && !inGrid(s.inv, lootGrid(c.id)).length) removeContainer(s, c.id);
   }
 }
 
@@ -800,7 +835,7 @@ function afterInventory(s: GameState, before: Profile) {
     say(s, `${CARDS[c].name} goes into your hand.`);
   }
   for (const c of was) if (!now.includes(c)) s.hand = s.hand.filter((h) => h !== c);
-  // Health goes up and down with maximum health, so taking armour off and on again never heals.
+  // Health goes up and down with maximum health, so taking armor off and on again never heals.
   const max = HERO.hp + gearBonus(s.inv, 'maxHp');
   const change = max - s.hero.maxHp;
   s.hero.maxHp = max;
@@ -890,13 +925,47 @@ function runQueue(s: GameState) {
     s.phase = 'act';
     s.acting = 'hero';
   } else if (then === 'finishRest') {
-    s.events.push({ t: 'turn', who: 'hero' });
-    recover(s);
-    heal(s, longRestHeal(s));
-    for (const [k, use] of Object.entries(s.itemUse)) if (use === 'spent') delete s.itemUse[k];
-    endUnitTurn(s, s.hero);
-    endRound(s);
+    restTurn(s);
   }
+}
+
+/**
+ * The long rest turn: cleanse, heal and refresh spent items, then lose a discarded card. With two or more
+ * discards the player chooses, after seeing how the round went. Discards spent negating attacks this round may
+ * leave one, which is lost, or none, so nothing is lost or recovered.
+ */
+function restTurn(s: GameState) {
+  s.events.push({ t: 'turn', who: 'hero' });
+  cleanse(s, s.hero);
+  heal(s, longRestHeal(s));
+  for (const [k, use] of Object.entries(s.itemUse)) if (use === 'spent') delete s.itemUse[k];
+  if (s.discard.length >= 2) {
+    s.phase = 'rest';
+    s.acting = 'hero';
+    return;
+  }
+  if (s.discard.length === 1) loseOnRest(s, s.discard[0]);
+  else say(s, 'You have no discarded cards to lose or recover.');
+  endRest(s);
+}
+
+function restLose(s: GameState, card: string) {
+  need(s.phase === 'rest', 'You are not resting.');
+  need(s.discard.includes(card), 'Choose a discarded card to lose.');
+  loseOnRest(s, card);
+  endRest(s);
+}
+
+function loseOnRest(s: GameState, card: string) {
+  s.discard = s.discard.filter((c) => c !== card);
+  s.lost.push(card);
+  say(s, `Long rest: ${CARDS[card].name} is lost.`);
+}
+
+function endRest(s: GameState) {
+  recover(s);
+  endUnitTurn(s, s.hero);
+  endRound(s);
 }
 
 /** Lands an enemy's attack with the modifier kept. False when play stops: the player must respond, or is dead. */
@@ -956,6 +1025,18 @@ function addEffect(s: GameState, u: Unit, kind: EffectKind, amount: number, ownT
   s.events.push({ t: 'effects', id: u.id, effects: structuredClone(u.effects) });
 }
 
+/** Effects that hurt the unit. A cleanse removes them. */
+export const DEBUFFS: EffectKind[] = ['exposed'];
+
+/** Removes every debuff from the unit. Buffs stay. */
+function cleanse(s: GameState, u: Unit) {
+  const gone = [...new Set(u.effects.filter((e) => DEBUFFS.includes(e.kind)).map((e) => e.kind))];
+  if (!gone.length) return;
+  u.effects = u.effects.filter((e) => !DEBUFFS.includes(e.kind));
+  s.events.push({ t: 'effects', id: u.id, effects: structuredClone(u.effects) });
+  say(s, `${u.id === 'hero' ? 'You are' : `${ENEMIES[u.type].name} is`} cleansed of ${gone.map((k) => k[0].toUpperCase() + k.slice(1)).join(' and ')}.`);
+}
+
 function endUnitTurn(s: GameState, u: Unit) {
   if (!u.effects.length) return;
   for (const e of u.effects) e.turns--;
@@ -1000,7 +1081,7 @@ export function autoKeep(base: number, drawn: Modifier[], edge: Edge | null): nu
 }
 
 /**
- * Draws one modifier, or two with advantage or disadvantage. The player chooses whenever the choice favours them:
+ * Draws one modifier, or two with advantage or disadvantage. The player chooses whenever the choice favors them:
  * their own attack with advantage, or an enemy's attack on them with disadvantage. `kept` is null until they do.
  * Otherwise the card is the one `autoKeep` picks.
  */
