@@ -94,7 +94,7 @@ interface Ctx {
 export const walk = (s: GameState) => (h: Hex) => {
   const t = tileAt(s, h);
   if (!t || t.kind === 'obstacle' || t.kind === 'object' || (t.kind === 'door' && !t.open)) return Infinity;
-  return t.kind === 'difficult' ? 2 : t.kind === 'trap' ? 4 : 1;
+  return t.kind === 'difficult' ? 2 : t.kind === 'trap' || t.kind === 'hazard' ? 4 : 1;
 };
 
 function context(s: GameState, style: Style = 'exit'): Ctx {

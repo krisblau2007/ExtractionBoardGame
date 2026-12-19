@@ -74,20 +74,25 @@ export function drawEnemyActions(s: GameState) {
 const enemyAction = (s: GameState, e: Unit) => ENEMIES[e.type].actions[s.enemyActions[e.type]];
 const stepsOf = (a: EnemyAction): EnemyStep[] => a.steps ?? ['move', 'attack'];
 
-/** Walks an enemy along its path. Each trap on the way is sprung, and can kill it there. */
+/**
+ * Walks an enemy along its path. Each trap on the way is sprung, and each hazard hurts it. Either can kill it
+ * there.
+ */
 function enemyWalks(s: GameState, e: Unit, path: Hex[]) {
   let from = 0;
   path.forEach((h, i) => {
     const t = s.tiles[key(h)];
-    if (e.hp <= 0 || (t.kind !== 'trap' && i < path.length - 1)) return;
+    const harm = t.kind === 'trap' || t.kind === 'hazard';
+    if (e.hp <= 0 || (!harm && i < path.length - 1)) return;
     s.events.push({ t: 'move', id: e.id, path: path.slice(from, i + 1) });
     e.at = h;
     from = i + 1;
-    if (t.kind !== 'trap') return;
-    t.kind = 'floor';
-    e.hp -= RULES.trapDamage;
-    say(s, `${ENEMIES[e.type].name} springs a trap for ${RULES.trapDamage} damage.`);
-    s.events.push({ t: 'hit', id: e.id, amount: RULES.trapDamage });
+    if (!harm) return;
+    const amount = t.kind === 'trap' ? RULES.trapDamage : RULES.hazardDamage;
+    say(s, t.kind === 'trap' ? `${ENEMIES[e.type].name} springs a trap for ${amount} damage.` : `${ENEMIES[e.type].name} takes ${amount} damage from hazardous terrain.`);
+    if (t.kind === 'trap') t.kind = 'floor';
+    e.hp -= amount;
+    s.events.push({ t: 'hit', id: e.id, amount });
     if (e.hp <= 0) enemyDies(s, e, false);
   });
 }

@@ -1,20 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { FLOORS, FREE_MOVE, HERO } from '../../src/engine/data';
+import { FREE_MOVE, HERO } from '../../src/engine/data';
 import { apply, canExtract, keptXp, newRun, turnOrder, undoKind } from '../../src/engine/game';
 import { key, neighbors, parseKey, same } from '../../src/engine/hex';
 import { coins } from '../../src/engine/inventory';
 import { create } from '../../src/engine/stash';
 import type { Action, GameState } from '../../src/engine/types';
-import { arena, arrive, doorOf, equip, foe, freeMove, giveCoins, HUSK, rig, rigMods, run } from '../helpers';
+import { arena, arrive, doorOf, equip, fixedRun, foe, freeMove, giveCoins, HUSK, rig, rigMods, run } from '../helpers';
 
 describe('floor map', () => {
-  it('is rectangular and starts with only the first room revealed', () => {
-    for (const f of FLOORS) expect(new Set(f.rows.map((r) => r.length)).size, f.name).toBe(1);
-    const s = newRun(1);
+  it('starts with only the first room revealed', () => {
+    const s = fixedRun();
     expect(s.enemies).toHaveLength(1);
     expect(s.hidden).toHaveLength(5);
     expect(Object.values(s.tiles).filter((t) => t.revealed && t.kind === 'door')).toHaveLength(1);
     expect(Object.values(s.tiles).some((t) => t.revealed && t.kind === 'extraction')).toBe(false);
+  });
+
+  it('is generated from the run\'s seed, the same every time', () => {
+    const s = newRun(5);
+    expect(s.floorSeed).not.toBeNull();
+    expect(s.floorRooms).toHaveLength(3);
+    expect(newRun(5).tiles).toEqual(s.tiles);
+    expect(newRun(6).tiles).not.toEqual(s.tiles);
+    expect(Object.values(s.tiles).filter((t) => t.revealed && t.kind === 'door')).toHaveLength(1);
+    expect(s.hidden.length).toBeGreaterThan(0);
   });
 });
 
@@ -34,11 +43,6 @@ describe('floors', () => {
   };
 
   it('only allow extraction on the last floor', () => {
-    FLOORS.forEach((f, i) => {
-      const last = i === FLOORS.length - 1;
-      expect(Object.values(f.legend).includes('extraction'), f.name).toBe(last);
-      expect(Object.values(f.legend).includes('stairs'), f.name).toBe(!last);
-    });
     expect(() => apply(onStairs(), { type: 'extract' })).toThrow();
   });
 
@@ -199,7 +203,7 @@ describe('undo', () => {
     expect(kindOf(s, { type: 'shortRest' })[0]).toBe('lock');
     expect(kindOf(s, { type: 'longRest' })[0]).toBe('lock');
     expect(kindOf(playing(), { type: 'endTurn' })[0]).toBe('lock');
-    const d = newRun(1);
+    const d = fixedRun();
     d.enemies = [];
     const [door] = Object.entries(d.tiles).find(([, t]) => t.revealed && t.kind === 'door')!;
     d.hero.at = { q: parseKey(door).q - 1, r: parseKey(door).r };

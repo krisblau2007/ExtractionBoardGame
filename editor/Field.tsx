@@ -1,5 +1,6 @@
 import { type KeyboardEvent, useEffect, useState } from 'react';
 import { MAP_THINGS } from '../src/engine/checks';
+import { ROOM_LEGEND } from '../src/engine/generate';
 import { isFloorFile, type Files } from './dataset';
 import { FIELD_DEFAULTS, hintFor, type Hint } from './files';
 
@@ -57,7 +58,7 @@ function GroupField({ value, onChange, path, ctx }: Props & { value: Record<stri
       {Object.entries(value).map(([k, v]) => {
         const at = [...path, k];
         const hint = hintFor(ctx.file, at);
-        const map = k === 'rows' && isFloorFile(ctx.file) && path.length === 0 && Array.isArray(v);
+        const map = k === 'rows' && (isFloorFile(ctx.file) || ctx.file === 'rooms.json') && path.length === 0 && Array.isArray(v);
         return (
           <div key={k} className={`row${isBlock(v) || map ? ' block' : ''}`}>
             <label title={hint.help}>
@@ -69,7 +70,7 @@ function GroupField({ value, onChange, path, ctx }: Props & { value: Record<stri
               )}
             </label>
             <div className="control">
-              {map ? <MapField rows={v as string[]} onChange={(rows) => set(k, rows)} legend={value.legend as Record<string, string>} />
+              {map ? <MapField rows={v as string[]} onChange={(rows) => set(k, rows)} legend={(value.legend as Record<string, string>) ?? ROOM_LEGEND} />
                 : <Field value={v} onChange={(x) => set(k, x)} path={at} ctx={ctx} />}
             </div>
             <button className="icon" title={`Remove ${k}`} onClick={() => remove(k)}>×</button>
@@ -165,22 +166,29 @@ function ListField({ value, onChange, path, ctx }: Props & { value: unknown[] })
   );
 }
 
-/** A floor map: the rows as text, with a hex preview colored by what each symbol stands for. */
+/** A floor map or room shape: the rows as text, with a hex preview colored by what each symbol stands for. */
 function MapField({ rows, onChange, legend }: { rows: string[]; onChange: (rows: string[]) => void; legend: Record<string, string> }) {
   return (
     <div className="map">
       <textarea className="rows" spellCheck={false} rows={rows.length + 1} value={rows.join('\n')} onChange={(e) => onChange(e.target.value.split('\n'))} />
-      <div className="preview" aria-label="Map preview">
-        {rows.map((row, r) => (
-          <div key={r} className={r % 2 ? 'hexrow odd' : 'hexrow'}>
-            {[...row].map((ch, c) => {
-              const what = legend?.[ch];
-              const kind = what === undefined ? 'unknown' : MAP_THINGS.includes(what) ? what : 'enemy';
-              return <span key={c} className={`hex t-${kind}`} title={`${ch}: ${what ?? 'not in the legend'}`}>{what && !['floor', 'wall'].includes(what) ? ch : ''}</span>;
-            })}
-          </div>
-        ))}
-      </div>
+      <HexPreview rows={rows} legend={legend} />
+    </div>
+  );
+}
+
+/** Map rows drawn as hexes, odd rows shifted half a hex right as in the game. */
+export function HexPreview({ rows, legend }: { rows: string[]; legend: Record<string, string> }) {
+  return (
+    <div className="preview" aria-label="Map preview">
+      {rows.map((row, r) => (
+        <div key={r} className={r % 2 ? 'hexrow odd' : 'hexrow'}>
+          {[...row].map((ch, c) => {
+            const what = legend?.[ch];
+            const kind = what === undefined ? 'unknown' : MAP_THINGS.includes(what) ? what : 'enemy';
+            return <span key={c} className={`hex t-${kind}`} title={`${ch}: ${what ?? 'not in the legend'}`}>{what && !['floor', 'wall'].includes(what) ? ch : ''}</span>;
+          })}
+        </div>
+      ))}
     </div>
   );
 }

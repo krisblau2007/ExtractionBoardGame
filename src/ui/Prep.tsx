@@ -1,11 +1,13 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { CARDS, HERO, REWARDS } from '../engine/data';
+/** The prep room's windows: its objects, leaving without the reward, and playing a card there. */
+
+import { CARDS, REWARDS } from '../engine/data';
 import { coins as coinsOf } from '../engine/inventory';
 import { menderPrice } from '../engine/rewards';
 import { dropName, priceOf } from '../engine/loot';
 import { GEAR } from '../engine/stash';
 import type { Action, GameState, ObjectKind, PrepObject } from '../engine/types';
 import { CardFace } from './CardFace';
+import { Modal } from './Modal';
 
 export const OBJECTS: Record<ObjectKind, { name: string; use: string; about: string }> = {
   rewardChest: { name: 'Reward chest', use: 'Open chest', about: 'Holds random loot: items, cards and coins.' },
@@ -13,17 +15,6 @@ export const OBJECTS: Record<ObjectKind, { name: string; use: string; about: str
   shrine: { name: 'Healing shrine', use: 'Use shrine', about: 'Heals you and restores a lost card for free, once.' },
   mender: { name: 'Mender', use: 'Visit mender', about: 'Sells healing and lost cards. Prices rise with every purchase.' },
 };
-
-export function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => { ref.current!.showModal(); }, []);
-  return (
-    <dialog ref={ref} className="modal" aria-label={title} onClose={onClose}>
-      <h2>{title}</h2>
-      {children}
-    </dialog>
-  );
-}
 
 /** The window for a prep room object. A chest opens into the loot window instead. */
 export function PrepDialog({ object, state, busy, act, onClose }: {
@@ -94,30 +85,8 @@ export function ConfirmLeave({ reward, onYes, onClose }: { reward: ObjectKind; o
   );
 }
 
-/** Asks before a rest starts: a short rest cannot be taken back once its card is drawn, and a long rest takes the round. */
-export function ConfirmRest({ kind, heal, onYes, onClose }: { kind: 'short' | 'long'; heal: number; onYes: () => void; onClose: () => void }) {
-  return (
-    <Modal title={kind === 'short' ? 'Take a short rest?' : 'Take a long rest?'} onClose={onClose}>
-      {kind === 'short' ? (
-        <>
-          <p>A random discarded card is drawn to be lost, and the others return to your hand. It does not use your turn.</p>
-          <p>You see the card before it is lost. You may redraw for 1 health, then 2, then 3, and so on, but once the card is drawn the rest cannot be cancelled.</p>
-        </>
-      ) : (
-        <>
-          <p>This uses your turn, at initiative {HERO.longRestInitiative}: the enemies act first.</p>
-          <p>On your turn you are cleansed of debuffs, heal {heal}, and refresh spent items. Then you choose a discarded card to lose, and the others return to your hand.</p>
-        </>
-      )}
-      <div className="buttons">
-        <button autoFocus onClick={onClose}>Cancel</button>
-        <button className="exit" onClick={onYes}>{kind === 'short' ? 'Short rest' : 'Long rest'}</button>
-      </div>
-    </Modal>
-  );
-}
-
-export function ConfirmCard({ id, onYes, onClose }: { id: string; onYes: () => void; onClose: () => void }) {
+/** Asks before playing a card in a prep room, where the free move would cost nothing. */
+export function ConfirmCardPlay({ id, onYes, onClose }: { id: string; onYes: () => void; onClose: () => void }) {
   const card = CARDS[id];
   return (
     <Modal title={`Play ${card.name}?`} onClose={onClose}>
@@ -130,40 +99,6 @@ export function ConfirmCard({ id, onYes, onClose }: { id: string; onYes: () => v
         <button autoFocus onClick={onClose}>Cancel</button>
         <button className="exit" onClick={onYes}>Play card</button>
       </div>
-    </Modal>
-  );
-}
-
-export interface Settings { confirmPrep: boolean; confirmAttack: boolean }
-const STORE = 'settings';
-
-export function useSettings(): [Settings, (s: Settings) => void] {
-  const [settings, set] = useState<Settings>(() => {
-    const defaults = { confirmPrep: true, confirmAttack: true };
-    try {
-      return { ...defaults, ...JSON.parse(localStorage.getItem(STORE) ?? '{}') };
-    } catch {
-      return defaults;
-    }
-  });
-  return [settings, (s) => {
-    set(s);
-    try { localStorage.setItem(STORE, JSON.stringify(s)); } catch { /* Storage is blocked; the setting lasts until the page closes. */ }
-  }];
-}
-
-export function SettingsDialog({ settings, change, onClose }: { settings: Settings; change: (s: Settings) => void; onClose: () => void }) {
-  return (
-    <Modal title="Settings" onClose={onClose}>
-      <label className="setting">
-        <input type="checkbox" checked={settings.confirmPrep} onChange={(e) => change({ ...settings, confirmPrep: e.target.checked })} />
-        <span>Confirmation on action selection in prep rooms</span>
-      </label>
-      <label className="setting">
-        <input type="checkbox" checked={settings.confirmAttack} onChange={(e) => change({ ...settings, confirmAttack: e.target.checked })} />
-        <span>Confirm attack targets (click the enemy again, or Confirm attack)</span>
-      </label>
-      <div className="buttons"><button onClick={onClose}>Close</button></div>
     </Modal>
   );
 }

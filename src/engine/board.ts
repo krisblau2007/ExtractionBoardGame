@@ -81,11 +81,13 @@ export const inReach = (s: GameState, a: Hex, b: Hex, range: number) => distance
 export const heroTargets = (s: GameState, range: number): Unit[] => s.enemies.filter((e) => inReach(s, s.hero.at, e.at, range));
 
 const blocks = (kind: string) => kind === 'obstacle' || kind === 'object';
+/** Traps and hazardous terrain: walked into only when there is no other way. */
+export const harms = (kind: string) => kind === 'trap' || kind === 'hazard';
 const terrainCost = (kind: string) => (blocks(kind) ? Infinity : kind === 'difficult' ? RULES.difficultCost : 1);
 
 export interface Reach { path: Hex[]; cost: number; trap: boolean }
 
-/** Every hex the hero can stop on. Routes that avoid traps are preferred. */
+/** Every hex the hero can stop on. Routes that avoid traps and hazards are preferred. */
 export function heroReach(s: GameState, left: number, jump: boolean): Map<string, Reach> {
   const out = new Map<string, Reach>();
   for (const allowTraps of [false, true]) {
@@ -93,7 +95,7 @@ export function heroReach(s: GameState, left: number, jump: boolean): Map<string
       const t = tileAt(s, h);
       if (!t) return Infinity;
       if (jump) return 1;
-      if (enemyAt(s, h) || (t.kind === 'trap' && !allowTraps)) return Infinity;
+      if (enemyAt(s, h) || (harms(t.kind) && !allowTraps)) return Infinity;
       return terrainCost(t.kind);
     };
     const expand = (h: Hex) => {
@@ -103,17 +105,17 @@ export function heroReach(s: GameState, left: number, jump: boolean): Map<string
     for (const [k, step] of routes([s.hero.at], cost, expand, left)) {
       const t = s.tiles[k];
       if (out.has(k) || same(step.at, s.hero.at) || enemyAt(s, step.at) || blocks(t.kind)) continue;
-      if (t.kind === 'trap' && !allowTraps) continue;
+      if (harms(t.kind) && !allowTraps) continue;
       out.set(k, { path: pathOf(step), cost: step.cost, trap: allowTraps });
     }
   }
   return out;
 }
 
-/** What it costs an enemy to enter a hex. Enemies never walk into traps, closed doors or the hero. */
+/** What it costs an enemy to enter a hex. Enemies never walk into traps, hazards, closed doors or the hero. */
 const enemyCost = (s: GameState) => (h: Hex) => {
   const t = tileAt(s, h);
-  if (!t || same(h, s.hero.at) || t.kind === 'trap' || (t.kind === 'door' && !t.open)) return Infinity;
+  if (!t || same(h, s.hero.at) || harms(t.kind) || (t.kind === 'door' && !t.open)) return Infinity;
   return terrainCost(t.kind);
 };
 /** Whether an enemy may stop here: not on another enemy. It may pass through them. */
@@ -122,14 +124,14 @@ const freeFor = (s: GameState, e: Unit) => (h: Hex) => !s.enemies.some((o) => o.
 interface TrapStep { at: Hex; cost: number; traps: number; prev: TrapStep | null }
 
 /**
- * Every way an enemy could walk with this move when it is willing to cross traps: for each hex and movement
- * spent, the route through the fewest traps.
+ * Every way an enemy could walk with this move when it is willing to cross traps and hazards: for each hex and
+ * movement spent, the route through the fewest of them.
  */
 function trapRoutes(s: GameState, e: Unit, move: number): TrapStep[] {
   const cost = (h: Hex) => {
     const t = tileAt(s, h);
     if (!t || same(h, s.hero.at) || (t.kind === 'door' && !t.open)) return Infinity;
-    return t.kind === 'trap' ? 1 : terrainCost(t.kind);
+    return harms(t.kind) ? 1 : terrainCost(t.kind);
   };
   const byCost: TrapStep[][] = Array.from({ length: move + 1 }, () => []);
   const fewest = new Map<string, number>();
@@ -139,7 +141,7 @@ function trapRoutes(s: GameState, e: Unit, move: number): TrapStep[] {
       for (const at of neighbors(step.at)) {
         const next = c + cost(at);
         if (next > move) continue;
-        const traps = step.traps + (tileAt(s, at)!.kind === 'trap' ? 1 : 0);
+        const traps = step.traps + (harms(tileAt(s, at)!.kind) ? 1 : 0);
         const id = `${key(at)}|${next}`;
         if ((fewest.get(id) ?? Infinity) <= traps) continue;
         fewest.set(id, traps);
@@ -196,7 +198,7 @@ export function enemyPath(s: GameState, e: Unit, move: number, range = ENEMIES[e
 
   // Out of reach this turn: close in, never onto a trap. When traps block every way, it still comes as close as it
   // can, judging the distance as if it could cross them later.
-  const across = (h: Hex) => (tileAt(s, h)?.kind === 'trap' ? 1 : cost(h));
+  const across = (h: Hex) => (harms(tileAt(s, h)?.kind ?? '') ? 1 : cost(h));
   let plan = cost;
   let goals: Hex[] = [];
   for (const c of [cost, across]) {

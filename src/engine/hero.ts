@@ -135,6 +135,11 @@ function enterHex(s: GameState, h: Hex) {
     say(s, `A trap deals ${RULES.trapDamage} damage.`);
     hurtHero(s, RULES.trapDamage);
   }
+  // Hazardous terrain stays, and hurts every time it is entered.
+  if (t.kind === 'hazard') {
+    say(s, `Hazardous terrain deals ${RULES.hazardDamage} damage.`);
+    hurtHero(s, RULES.hazardDamage);
+  }
 }
 
 // ---- Opening doors ----------------------------------------------------------

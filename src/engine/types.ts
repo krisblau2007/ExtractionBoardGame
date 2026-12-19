@@ -50,9 +50,13 @@ export type EnemyStep = 'move' | 'attack';
  * such as ["attack", "move", "attack"]; it is ["move", "attack"] when left out.
  */
 export interface EnemyAction { name: string; initiative: number; move: number; attack: number | null; range?: number; steps?: EnemyStep[] }
-export interface EnemyType { id: string; name: string; hp: number; move: number; attack: number; range: number; actions: EnemyAction[]; loot?: string }
+export interface EnemyType {
+  id: string; name: string; hp: number; move: number; attack: number; range: number; actions: EnemyAction[]; loot?: string;
+  /** What it takes from a room's enemy budget when floors are generated. */
+  cost: number;
+}
 
-export type TileKind = 'floor' | 'obstacle' | 'object' | 'difficult' | 'trap' | 'door' | 'stairs' | 'extraction';
+export type TileKind = 'floor' | 'obstacle' | 'object' | 'difficult' | 'trap' | 'hazard' | 'door' | 'stairs' | 'extraction';
 export interface Tile { kind: TileKind; revealed: boolean; open?: boolean }
 
 export type EffectKind = 'shield' | 'exposed';
@@ -127,8 +131,14 @@ export interface GameState {
   seed: number;
   rng: number;
   round: number;
-  /** Index into the list of floors. */
+  /** The dungeon being played, by its id in dungeons.json. */
+  dungeon: string;
+  /** Index into the dungeon's floors. */
   floor: number;
+  floorName: string;
+  /** For a generated floor: the seed it was made from and its room shapes, in order. Null and empty for a fixed floor. */
+  floorSeed: number | null;
+  floorRooms: string[];
   /** True until the hero steps on the door out of a prep room. */
   prep: boolean;
   objects: Record<string, PrepObject>;

@@ -23,7 +23,7 @@ function hash(s: string, salt = 0) {
   return ((h >>> 0) % 10000) / 10000;
 }
 
-/** A tile and whatever is built on it: rocks, rubble, a trap, the exit, stairs or a door. Glowing beams go in `beacons`. */
+/** A tile and whatever is built on it: rocks, rubble, a trap, hazardous coals, the exit, stairs or a door. Glowing beams go in `beacons`. */
 export function drawTile(g: THREE.Group, k: string, t: Tile, tiles: Record<string, Tile>, beacons: THREE.Mesh[]) {
   const pit = t.kind === 'stairs';
   const floor = t.kind === 'difficult' ? MAT.difficult : MAT.floor[Math.floor(hash(k) * 3)];
@@ -43,6 +43,13 @@ export function drawTile(g: THREE.Group, k: string, t: Tile, tiles: Record<strin
     for (let i = 0; i < 7; i++) {
       const a = (i / 6) * Math.PI * 2, d = i === 6 ? 0 : 0.35;
       add(g, GEO.spike, MAT.trap, Math.cos(a) * d, 0.17, Math.sin(a) * d);
+    }
+  } else if (t.kind === 'hazard') {
+    // Smoldering coals on scorched ground. Unlike a trap they stay, so they look like part of the floor.
+    add(g, GEO.plate, MAT.scorch, 0, 0.02, 0, [1.4, 1, 1.4], false);
+    for (let i = 0; i < 9; i++) {
+      const a = hash(k, i) * Math.PI * 2, d = 0.1 + hash(k, i + 10) * 0.6, s = 0.7 + hash(k, i + 20) * 0.8;
+      add(g, GEO.stone, MAT.ember, Math.cos(a) * d, 0.04 * s, Math.sin(a) * d, [s, s * 0.5, s]).rotation.y = a;
     }
   } else if (t.kind === 'extraction') {
     const ring = add(g, GEO.ring, MAT.exit, 0, 0.03, 0, undefined, false);

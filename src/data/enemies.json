@@ -1,5 +1,5 @@
 [
-  { "id": "husk", "name": "Rust Husk", "loot": "husk", "hp": 4, "move": 2, "attack": 2, "range": 1,
+  { "id": "husk", "name": "Rust Husk", "loot": "husk", "hp": 4, "move": 2, "attack": 2, "range": 1, "cost": 1,
     "actions": [
       { "name": "Shamble", "initiative": 50, "move": 0, "attack": 0 },
       { "name": "Shamble", "initiative": 50, "move": 0, "attack": 0 },
@@ -7,7 +7,7 @@
       { "name": "Grind", "initiative": 75, "move": -1, "attack": 1 },
       { "name": "Seize up", "initiative": 90, "move": 0, "attack": null }
     ] },
-  { "id": "arbalist", "name": "Ash Arbalist", "loot": "arbalist", "hp": 3, "move": 2, "attack": 2, "range": 3,
+  { "id": "arbalist", "name": "Ash Arbalist", "loot": "arbalist", "hp": 3, "move": 2, "attack": 2, "range": 3, "cost": 1,
     "actions": [
       { "name": "Loose", "initiative": 40, "move": 0, "attack": 0 },
       { "name": "Loose", "initiative": 40, "move": 0, "attack": 0 },

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { heroReach } from '../../src/engine/board';
 import { HERO } from '../../src/engine/data';
-import { apply, newRun } from '../../src/engine/game';
+import { apply } from '../../src/engine/game';
 import { key, parseKey } from '../../src/engine/hex';
-import { arena, foe, rigMods, run } from '../helpers';
+import { arena, fixedRun, foe, rigMods, run } from '../helpers';
 
 describe('attacking', () => {
   it('hits every adjacent enemy with an area attack', () => {
@@ -35,7 +35,7 @@ describe('movement', () => {
   });
 
   it('opens doors, revealing the next room and its enemies', () => {
-    const s = newRun(1);
+    const s = fixedRun();
     s.enemies = [];
     const [door] = Object.entries(s.tiles).find(([, t]) => t.revealed && t.kind === 'door')!;
     s.hero.at = { q: parseKey(door).q - 1, r: parseKey(door).r };

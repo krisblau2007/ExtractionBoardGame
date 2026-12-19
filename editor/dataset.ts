@@ -6,7 +6,7 @@ export type Files = Record<string, unknown>;
 /** Which data file each part of the data set is. Floors are every file named floor<number>.json. */
 export const FILE_OF: Record<Exclude<keyof DataSet, 'floors'>, string> = {
   cards: 'cards.json', gear: 'gear.json', enemies: 'enemies.json', lootpools: 'lootpools.json',
-  hero: 'hero.json', rules: 'rules.json', rewards: 'rewards.json', debug: 'debug.json',
+  hero: 'hero.json', rules: 'rules.json', rewards: 'rewards.json', debug: 'debug.json', rooms: 'rooms.json', dungeons: 'dungeons.json',
 };
 export const isFloorFile = (name: string) => /^floor\d+\.json$/.test(name);
 /** Names a data file may have, so a save can never write anywhere else. */

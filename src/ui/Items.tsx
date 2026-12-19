@@ -4,7 +4,7 @@ import { abilityState, picksFor, readyItems, whyNotUseItem } from '../engine/ite
 import { GEAR, inSlot, SLOTS, thing, usesLeft, type Ability, type GearKind, type Slot, type Thing } from '../engine/stash';
 import type { Action, GameState } from '../engine/types';
 import { CardFace } from './CardFace';
-import { Modal } from './Prep';
+import { Modal } from './Modal';
 
 /** A small line icon for each kind of item, drawn in a 24 by 24 box. */
 const ICONS: Partial<Record<GearKind, ReactNode>> = {

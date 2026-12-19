@@ -47,8 +47,9 @@ describe('the exit bot', () => {
       if (s.floor === 1) floor2++;
     }
     console.log(tally, 'average rounds', rounds / 300, 'hp', hp / 300, 'reached floor 2', floor2, 'with hp', hp2 / floor2, 'cards', cards2 / floor2);
-    // The bot extracts in about 86% of runs. Kris plays better, so a drop here means the bot or the game broke.
-    expect(tally.Extracted).toBeGreaterThan(240);
+    // On generated floors the bot extracts in about 79% of runs (Kris's target is about 80% for now). Kris plays better,
+    // so a drop here means the bot, the game or the floor generator broke.
+    expect(tally.Extracted).toBeGreaterThan(215);
   }, 120_000);
 });
 

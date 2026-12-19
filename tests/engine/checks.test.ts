@@ -47,7 +47,48 @@ describe('data checks', () => {
     })).toEqual([
       'Floor "floor2" has rows of different lengths. Pad them with spaces (walls).',
       'Floor "floor2" uses the symbol "?", which is not in its legend.',
-      'Floor "floor2" is the last floor, so it needs an extraction point.',
+      'Floor "floor2" needs stairs or an extraction point.',
+      'Dungeon "old-gatehouse" floor 2 uses floor2, which needs an extraction point, as the last floor.',
+    ]);
+  });
+
+  it('report room shapes that cannot work', () => {
+    expect(problemsAfter((d) => {
+      d.rooms[0].rows = ['..x', '', '  ...'];
+      d.rooms[1].rows = ['...'];
+      const prep = d.rooms.find((r) => r.prep)!;
+      prep.rows = ['.R.......', '.S......D', '.M.......'];
+    })).toEqual([
+      'Room "small-round" uses "x". Rooms use "." for floor and a space for outside.',
+      'Room "small-round" needs at least 7 hexes.',
+      'Room "small-round" is in more than one piece.',
+      'Room "round" needs at least 7 hexes.',
+      'Room "prep" has hexes (or a door) the free move (Move 4) cannot reach from the start.',
+    ]);
+  });
+
+  it('report dungeon floors that cannot be generated', () => {
+    expect(problemsAfter((d) => {
+      const [first, last] = d.dungeons[0].floors;
+      first.exit = 'extraction';
+      first.rooms = { min: 3, max: 2 };
+      first.enemies = { dragon: 1 };
+      last.prepRoom = 'hall';
+      last.traps = { min: -1, max: 1 };
+      d.dungeons[1].floors[0].layout = 'floor9';
+    })).toEqual([
+      'Dungeon "sunken-reaches" floor 1 needs the exit "stairs".',
+      'Dungeon "sunken-reaches" floor 1 needs a room count: a whole min and max, 1 or more, with min no bigger than max.',
+      'Dungeon "sunken-reaches" floor 1 has an unknown enemy "dragon".',
+      'Dungeon "sunken-reaches" floor 2 needs traps as a whole min and max, 0 or more, with min no bigger than max.',
+      'Dungeon "sunken-reaches" floor 2 has a prep room "hall" that is not a prep room shape.',
+      'Dungeon "old-gatehouse" floor 1 uses an unknown floor file "floor9".',
+    ]);
+  });
+
+  it('report a floor that cannot be generated', () => {
+    expect(problemsAfter((d) => { d.dungeons[0].floors[0].shapes = []; })).toEqual([
+      'Dungeon "sunken-reaches" floor 1 could not be generated: The Sunken Gatehouse has no room shapes to use.',
     ]);
   });
 

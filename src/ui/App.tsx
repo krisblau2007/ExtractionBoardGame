@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Tabletop, type Highlight } from '../tabletop/Tabletop';
 import { heroReach, heroTargets, hexesInRange } from '../engine/board';
-import { CARDS, ENEMIES, FLOORS, FREE_MOVE, HERO } from '../engine/data';
+import { CARDS, ENEMIES, FREE_MOVE, ROOMS } from '../engine/data';
 import { canNegate, modified, modLabel, negates } from '../engine/combat';
 import { effectTotal } from '../engine/effects';
 import { enemyThreat, type Threat } from '../engine/enemies';
@@ -9,16 +9,18 @@ import { apply, canDescend, canExtract, keptXp, newRun, turnOrder, undoKind } fr
 import { attackHalf, boosted, heroEdge, moveHalf } from '../engine/hero';
 import { coins, openable } from '../engine/inventory';
 import { itemBonus } from '../engine/items';
-import { canRest, longRestHeal, redrawCost, whyNotRedraw } from '../engine/rests';
+import { canRest, longRestHeal } from '../engine/rests';
 import { canUse, rewardLeftBehind } from '../engine/rewards';
 import { key, same, type Hex } from '../engine/hex';
-import { packForRun, returnFromRun, type Profile, type RunOutcome } from '../engine/stash';
+import { DEBUG, packForRun, returnFromRun, type Profile, type RunOutcome } from '../engine/stash';
 import type { Action, AttackHalf, Edge, GameEvent, GameState, ModifierDeck, ObjectKind, PrepObject, Turn, Unit } from '../engine/types';
 import { CardFace } from './CardFace';
 import { ItemBar } from './Items';
 import { InventoryWindow } from './Loot';
 import { ModifierPanel, type Shown } from './Modifiers';
-import { ConfirmCard, ConfirmLeave, ConfirmRest, OBJECTS, PrepDialog, SettingsDialog, useSettings } from './Prep';
+import { ConfirmCardPlay, ConfirmLeave, OBJECTS, PrepDialog } from './Prep';
+import { ConfirmRest, LongRestPanel, RestButtons, ShortRestPanel, type RestKind } from './Rest';
+import { SettingsDialog, useSettings } from './Settings';
 import { loadProfile, saveProfile, StashScreen } from './Stash';
 
 /** Which half of the played card the player is aiming. */
@@ -57,6 +59,9 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   /** Cards selected to negate an attack. */
   const [picks, setPicks] = useState<string[]>([]);
   const [tabletop, setTabletop] = useState<Tabletop | null>(null);
+  /** Debug: every room of the floor drawn at once, to see how it was generated. */
+  const [peek, setPeek] = useState(false);
+  useEffect(() => { tabletop?.peek(peek); }, [tabletop, peek]);
   const [hovered, setHovered] = useState<Hex | null>(null);
   /** Turn order while an action is animating, when `state` is still the one before it. */
   const [live, setLive] = useState<{ order: Turn[]; current: string | null } | null>(null);
@@ -65,10 +70,11 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   /** The card waiting for the player to confirm playing it. */
   const [confirming, setConfirming] = useState<string | null>(null);
   /** The rest waiting for the player to confirm it. */
-  const [resting, setResting] = useState<'short' | 'long' | null>(null);
+  const [resting, setResting] = useState<RestKind | null>(null);
   /** The move waiting for the player to confirm leaving the prep room without its reward. */
   const [leaving, setLeaving] = useState<{ basic: boolean; to: Hex; reward: ObjectKind } | null>(null);
   const [settings, setSettings] = useSettings();
+  useEffect(() => { tabletop?.showHint(settings.tutorialTips); }, [tabletop, settings.tutorialTips]);
   const [settingsOpen, setSettingsOpen] = useState(false);
   /** The inventory window: null when closed, '' with no container, or the open container's id. */
   const [looking, setLooking] = useState<string | null>(null);
@@ -318,13 +324,19 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
   return (
     <div className="game">
       <header>
-        <h1>Floor {state.floor + 1}: {FLOORS[state.floor].name}</h1>
+        <h1>Floor {state.floor + 1}: {state.floorName}</h1>
         <Stat label="Round" value={state.round} />
         <Stat label="Health" value={`${state.hero.hp}/${state.hero.maxHp}`} />
         <Stat label="Coins" value={coins(state)} />
         <Stat label="XP" value={state.xp} />
         <button onClick={() => setLooking('')}>Inventory</button>
         <button onClick={() => setSettingsOpen(true)}>Settings</button>
+        {DEBUG.enabled && (
+          <button className={peek ? 'on' : ''} onClick={() => setPeek(!peek)} title="Debug: shows every room of this floor and the enemies in them, without opening any doors.">
+            {peek ? 'Hide rooms' : 'Show rooms'}
+          </button>
+        )}
+        {peek && <span className="floor-info">{floorInfo(state, seed)}</span>}
       </header>
 
       <div className="board" ref={host} />
@@ -349,12 +361,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
               {usable.map((k) => <button key={k} className="use" disabled={busy} onClick={() => use(k)}>{useLabel(state.objects[k])}</button>)}
               {openButtons}
               {undoButton}
-              {canRest(state) && (
-                  <>
-                    <button disabled={busy} title="Recover your discarded cards, but lose one drawn at random. You see it first, and can pay health to redraw. Does not use your turn." onClick={() => setResting('short')}>Short rest</button>
-                    <button disabled={busy} title={`Takes your turn at initiative ${HERO.longRestInitiative}. Enemies act first. Then you are cleansed of debuffs, heal ${longRestHeal(state)}, choose a discarded card to lose, and recover the rest.`} onClick={() => setResting('long')}>Long rest</button>
-                  </>
-                )}
+              {canRest(state) && <RestButtons state={state} busy={busy} onRest={setResting} />}
             </div>
             <div className="hand">
               {state.prep && (
@@ -372,36 +379,9 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
           </>
         )}
 
-        {state.phase === 'shortRest' && state.shortRest && (
-          <>
-            <div className="bar">
-              <p>
-                Short rest: <strong>{CARDS[state.shortRest.card].name}</strong> is drawn to be lost. The other discarded cards return to your hand.
-                {state.shortRest.redraws > 0 && ` Redraws so far: ${state.shortRest.redraws}.`}
-              </p>
-              <button className="danger" disabled={busy || !!whyNotRedraw(state)} title={whyNotRedraw(state) ?? `Draw a different card instead. Each redraw costs 1 more health than the last.`} onClick={() => act({ type: 'shortRestRedraw' })}>Redraw (−{redrawCost(state)} health)</button>
-              <button className="exit" disabled={busy} onClick={() => act({ type: 'shortRestConfirm' })}>Lose this card</button>
-            </div>
-            <div className="hand">
-              <div className="card picked"><CardFace card={CARDS[state.shortRest.card]} state={state} /></div>
-            </div>
-          </>
-        )}
+        {state.phase === 'shortRest' && state.shortRest && <ShortRestPanel state={state} busy={busy} act={act} />}
 
-        {state.phase === 'rest' && (
-          <>
-            <div className="bar">
-              <p>Long rest: you are cleansed and healed. Choose a discarded card to lose. The rest return to your hand.</p>
-            </div>
-            <div className="hand">
-              {state.discard.map((id) => (
-                <button key={id} className="card" disabled={busy} title="Lose this card." onClick={() => act({ type: 'restLose', card: id })}>
-                  <CardFace card={CARDS[id]} state={state} />
-                </button>
-              ))}
-            </div>
-          </>
-        )}
+        {state.phase === 'rest' && <LongRestPanel state={state} busy={busy} act={act} />}
 
         {state.phase === 'defend' && state.incoming && (
           <>
@@ -501,7 +481,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
         </p>
       </footer>
 
-      {tipUnit && tabletop && <Tooltip unit={tipUnit} state={state} order={order} at={tabletop.screenOf(tipUnit.at)} />}
+      {tipUnit && tabletop && <Tooltip unit={tipUnit} state={state} order={order} at={tabletop.screenOf(tipUnit.at)} tutorial={settings.tutorialTips} />}
 
       {tipObject && tabletop && (
         <Tip at={tabletop.screenOf(hovered)}>
@@ -526,7 +506,7 @@ function Run({ kit, seed, onLeave }: { kit: Profile; seed: number; onLeave: (not
       {using && state.objects[using] && <PrepDialog object={state.objects[using]} state={state} busy={busy} act={act} onClose={() => setUsing(null)} />}
       {leaving && <ConfirmLeave reward={leaving.reward} onClose={() => setLeaving(null)} onYes={() => { setLeaving(null); void act({ type: 'move', basic: leaving.basic, to: leaving.to }); }} />}
       {resting && <ConfirmRest kind={resting} heal={longRestHeal(state)} onClose={() => setResting(null)} onYes={() => { const kind = resting; setResting(null); void act({ type: kind === 'short' ? 'shortRest' : 'longRest' }); }} />}
-      {confirming && <ConfirmCard id={confirming} onClose={() => setConfirming(null)} onYes={() => { setConfirming(null); void act({ type: 'playCard', card: confirming }); }} />}
+      {confirming && <ConfirmCardPlay id={confirming} onClose={() => setConfirming(null)} onYes={() => { setConfirming(null); void act({ type: 'playCard', card: confirming }); }} />}
       {settingsOpen && <SettingsDialog settings={settings} change={setSettings} onClose={() => setSettingsOpen(false)} />}
 
       {over && outcome && (
@@ -637,7 +617,8 @@ function Tip({ at, children }: { at: { x: number; y: number }; children: ReactNo
   );
 }
 
-function Tooltip({ unit, state, order, at }: { unit: Unit; state: GameState; order: Turn[]; at: { x: number; y: number } }) {
+/** `tutorial`: the "Show tutorial tool tips" setting, for hints a veteran does not need. */
+function Tooltip({ unit, state, order, at, tutorial }: { unit: Unit; state: GameState; order: Turn[]; at: { x: number; y: number }; tutorial: boolean }) {
   const type = unit.type === 'hero' ? null : ENEMIES[unit.type];
   const turn = order.find((t) => t.who === unit.type);
   const threat = type ? enemyThreat(state, unit) : null;
@@ -660,7 +641,7 @@ function Tooltip({ unit, state, order, at }: { unit: Unit; state: GameState; ord
       </dl>
       {shield > 0 && <p><b>Shield {shield}:</b> attacks deal {shield} less.</p>}
       {exposed > 0 && <p><b>Exposed {exposed}:</b> attacks that hit deal {exposed} more.</p>}
-      {type && !turn?.action && <p className="dim">Base numbers: this round's action is revealed once you play a card.</p>}
+      {tutorial && type && !turn?.action && <p className="dim">Base numbers: this round's action is revealed once you play a card.</p>}
       {threat && <p className="dim">{threatKey(threat)}</p>}
     </Tip>
   );
@@ -673,4 +654,11 @@ function Log({ lines }: { lines: string[] }) {
       <ol>{[...lines].reverse().map((l, i) => <li key={lines.length - i}>{l}</li>)}</ol>
     </section>
   );
+}
+
+/** For "Show rooms": how to get this floor again, and the room shapes it was built from. */
+function floorInfo(s: GameState, seed: number) {
+  if (s.floorSeed === null) return `Fixed floor. Run seed ${seed}.`;
+  const names = s.floorRooms.map((id) => ROOMS.find((r) => r.id === id)?.name ?? id);
+  return `${names.join(' → ')}. Floor seed ${s.floorSeed} (run seed ${seed}, or add ?seed=${seed} to the address).`;
 }

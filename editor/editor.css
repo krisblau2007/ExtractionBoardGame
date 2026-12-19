@@ -100,6 +100,7 @@ main { overflow: auto; padding: 14px 20px 40px; }
 .t-obstacle { background: #2b3436; color: var(--dim); }
 .t-difficult { background: #5c6a5a; }
 .t-trap { background: #e0653a; }
+.t-hazard { background: #9c3d1c; color: #ffd2a8; }
 .t-door { background: #a8763e; }
 .t-stairs, .t-extraction { background: #58d6a9; }
 .t-start { background: #7fc4e8; }
@@ -116,3 +117,7 @@ main { overflow: auto; padding: 14px 20px 40px; }
 .problems h2 { font-size: 16px; color: var(--bad); margin-bottom: 6px; }
 .problems ul { margin: 0; padding-left: 20px; }
 .problems a { color: var(--text); }
+.floor-preview { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--rivet); }
+.floor-preview h3 { font-family: Georgia, 'Times New Roman', serif; font-weight: normal; font-size: 17px; margin: 0 0 8px; }
+.preview-controls { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.preview-controls .number { width: 110px; }

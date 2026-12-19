@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import type { Dungeon } from '../src/engine/generate';
 import { fileProblems, isFloorFile, type Files } from './dataset';
 import { Field, type Ctx } from './Field';
 import { defOf, FILES, floorFiles, freshFloor, type FileDef } from './files';
 import { formatJson } from './format';
+import { FloorPreview } from './Preview';
 
 /** What is selected: a file, and for a list its entry's index, or for a map its entry's name. */
 interface Sel { file: string; entry?: number | string }
@@ -42,9 +44,10 @@ function locate(problem: string, files: Files): Sel | null {
   const named = problem.match(/^Pool "([^"]+)"/);
   const floor = problem.match(/^Floor "([^"]+)"/);
   return id('cards.json', /^Card "([^"]+)"/) ?? id('gear.json', /^Item "([^"]+)"/) ?? id('enemies.json', /^Enemy "([^"]+)"/)
+    ?? id('rooms.json', /^Room "([^"]+)"/) ?? id('dungeons.json', /^Dungeon "([^"]+)"/)
     ?? (named ? { file: 'lootpools.json', entry: named[1] } : null)
     ?? (floor ? { file: `${floor[1]}.json` } : null)
-    ?? (/^(cards|gear|enemies|lootpools|rules|debug|rewards)\.json/.test(problem) ? { file: problem.split(' ')[0] } : null)
+    ?? (/^(cards|gear|enemies|lootpools|rules|debug|rewards|rooms|dungeons)\.json/.test(problem) ? { file: problem.split(' ')[0] } : null)
     ?? (/hero/i.test(problem) ? { file: 'hero.json' } : null)
     ?? (/^Rarity|modifier deck/i.test(problem) ? { file: 'rules.json' } : null)
     ?? (/shop|reward chest/i.test(problem) ? { file: 'rewards.json' } : null);
@@ -123,7 +126,7 @@ export function Editor() {
 
       <nav>
         {FILES.map((f) => <NavItem key={f.file} def={f} sel={sel} changed={changed} onSelect={setSel} />)}
-        <h2>Floors</h2>
+        <h2>Fixed floors</h2>
         {floors.map((f) => <NavItem key={f} def={defOf(f)} label={`${f.replace('.json', '')}: ${(files[f] as { name?: string }).name ?? ''}`} sel={sel} changed={changed} onSelect={setSel} />)}
         <button className="add" onClick={() => {
           const name = `floor${floors.length ? Math.max(...floors.map((f) => Number(f.replace(/\D/g, '')))) + 1 : 1}.json`;
@@ -276,6 +279,7 @@ function Form({ def, data, sel, raw, setRaw, ctx, onChange, onRename, onDeleteFl
       </div>
       {raw ? <RawJson key={`${sel.file}:${sel.entry}`} value={value} onChange={setValue} />
         : <Field value={value} onChange={setValue} path={[]} ctx={ctx} />}
+      {sel.file === 'dungeons.json' && <FloorPreview dungeon={value as Dungeon} files={ctx.files} />}
     </div>
   );
 }

@@ -6,6 +6,8 @@
  */
 
 import type { Floor } from './data';
+import { generateFloor, PLAN_AMOUNTS, shapeCells, type Dungeon, type Range, type RoomShape } from './generate';
+import { distance, key, neighbors, type Hex } from './hex';
 import type { LootPool } from './loot';
 import type { AbilityEffect, Gear, GearKind, Rarity } from './stash';
 import type { Card, EnemyStep, EnemyType, Modifier, ObjectKind } from './types';
@@ -20,8 +22,10 @@ export interface DataSet {
   rules: Rules;
   rewards: Rewards;
   debug: Debug;
-  /** By file name without ".json", such as "floor1". Played in number order. */
+  /** Fixed floors, by file name without ".json", such as "floor1". Dungeons name the ones they use. */
   floors: Record<string, Floor>;
+  rooms: RoomShape[];
+  dungeons: Dungeon[];
 }
 export interface Hero {
   id: string; name: string; hp: number; basicAttack: number; basicMove: number; longRestHeal: number; longRestInitiative: number;
@@ -58,12 +62,12 @@ export const ENEMY_STEPS = keysOf<EnemyStep>({ move: true, attack: true });
 export const MODIFIER_CARDS = keysOf<Modifier>({ '0': true, '+1': true, '-1': true, '+2': true, '-2': true, x2: true, miss: true });
 export const REWARD_KINDS = keysOf<Exclude<ObjectKind, 'mender'>>({ rewardChest: true, shop: true, shrine: true });
 /** What a map symbol can stand for, apart from enemies (named by their id). */
-export const MAP_THINGS = ['wall', 'floor', 'start', 'door', 'obstacle', 'difficult', 'trap', 'stairs', 'extraction', 'chest', 'reward', 'mender'];
+export const MAP_THINGS = ['wall', 'floor', 'start', 'door', 'obstacle', 'difficult', 'trap', 'hazard', 'stairs', 'extraction', 'chest', 'reward', 'mender'];
 /** Fields a card half can have. */
 export const ATTACK_FIELDS = ['amount', 'range', 'shield', 'exposed', 'heal', 'lost', 'all', 'advantage'];
 export const MOVE_FIELDS = ['amount', 'jump', 'shield', 'exposed', 'heal', 'lost'];
 
-/** Floor file names in the order they are played: floor1, floor2, ... floor10. */
+/** Floor file names in number order: floor1, floor2, ... floor10. */
 export const floorOrder = (names: string[]) => [...names].sort((a, b) => Number(a.replace(/\D/g, '')) - Number(b.replace(/\D/g, '')));
 
 /** Items that can drop for a kind: every item of that kind, except the starting deckbox. */
@@ -90,6 +94,8 @@ function checkFiles(d: DataSet, out: string[]) {
     ['gear.json must be a list', Array.isArray(d.gear)],
     ['enemies.json must be a list', Array.isArray(d.enemies)],
     ['lootpools.json must be a group of pools', typeof d.lootpools === 'object' && !Array.isArray(d.lootpools)],
+    ['rooms.json must be a list', Array.isArray(d.rooms)],
+    ['dungeons.json must be a list', Array.isArray(d.dungeons)],
   ];
   for (const [problem, ok] of shape) if (!ok) out.push(`${problem}.`);
   if (out.length) return;
@@ -164,6 +170,7 @@ function checkFiles(d: DataSet, out: string[]) {
     if (!text(e.name)) out.push(`${at} needs a name.`);
     if (!whole(e.hp, 1)) out.push(`${at} needs 1 or more health.`);
     if (!whole(e.move, 0) || !whole(e.attack, 0) || !whole(e.range, 1)) out.push(`${at} needs a move and attack of 0 or more, and a range of 1 or more.`);
+    if (!whole(e.cost, 1)) out.push(`${at} needs a cost of 1 or more: what it takes from a room's enemy budget.`);
     if (e.loot !== undefined && !pools.has(e.loot)) out.push(`${at} uses an unknown loot pool "${e.loot}".`);
     if (!Array.isArray(e.actions) || !e.actions.length) out.push(`${at} needs at least one action.`);
     for (const [i, a] of (e.actions ?? []).entries()) {
@@ -228,30 +235,104 @@ function checkFiles(d: DataSet, out: string[]) {
   for (const g of d.debug.testItems) if (!gear.has(g)) out.push(`debug.json has an unknown test item "${g}".`);
   for (const c of d.debug.testCards) if (!cards.has(c)) out.push(`debug.json has an unknown test card "${c}".`);
 
-  // Floors
-  const names = floorOrder(Object.keys(d.floors));
-  if (!names.length) out.push('There are no floors.');
-  names.forEach((name, i) => {
+  // Fixed floors
+  const found: Record<string, Map<string, number>> = {};
+  for (const name of floorOrder(Object.keys(d.floors))) {
     const f = d.floors[name];
     const at = `Floor "${name}"`;
     if (!text(f.name)) out.push(`${at} needs a name.`);
-    if (!Array.isArray(f.rows) || !f.rows.length) { out.push(`${at} needs rows.`); return; }
+    if (!Array.isArray(f.rows) || !f.rows.length) { out.push(`${at} needs rows.`); continue; }
     if (new Set(f.rows.map((r) => r.length)).size > 1) out.push(`${at} has rows of different lengths. Pad them with spaces (walls).`);
-    const found = new Map<string, number>();
+    const count = found[name] = new Map<string, number>();
     for (const row of f.rows) for (const ch of row) {
       const what = f.legend[ch];
       if (what === undefined) { out.push(`${at} uses the symbol "${ch}", which is not in its legend.`); continue; }
-      found.set(what, (found.get(what) ?? 0) + 1);
+      count.set(what, (count.get(what) ?? 0) + 1);
     }
     for (const [ch, what] of Object.entries(f.legend)) {
       if (!MAP_THINGS.includes(what) && !enemies.has(what)) out.push(`${at} legend has "${ch}" for "${what}", which is not a map thing or an enemy.`);
     }
-    if (found.get('start') !== 1) out.push(`${at} needs exactly one start.`);
-    const last = i === names.length - 1;
-    if (last && !found.get('extraction')) out.push(`${at} is the last floor, so it needs an extraction point.`);
-    if (last && found.get('stairs')) out.push(`${at} is the last floor, so it cannot have stairs.`);
-    if (!last && !found.get('stairs')) out.push(`${at} needs stairs to the next floor.`);
-    if (!last && found.get('extraction')) out.push(`${at} is not the last floor, so it cannot have an extraction point.`);
-    if (f.prepRoom && !(found.get('reward') && found.get('mender') && found.get('door'))) out.push(`${at} has a prep room, so it needs a reward, a mender and a door.`);
-  });
+    if (count.get('start') !== 1) out.push(`${at} needs exactly one start.`);
+    if (!count.get('stairs') && !count.get('extraction')) out.push(`${at} needs stairs or an extraction point.`);
+    if (f.prepRoom && !(count.get('reward') && count.get('mender') && count.get('door'))) out.push(`${at} has a prep room, so it needs a reward, a mender and a door.`);
+  }
+
+  // Room shapes
+  unique('rooms.json', d.rooms.map((r) => r.id));
+  const freeMove = d.cards.find((c) => c.id === 'free-move')?.move?.amount ?? 4;
+  for (const room of d.rooms) {
+    const at = `Room "${room.id}"`;
+    if (!text(room.name)) out.push(`${at} needs a name.`);
+    if (!Array.isArray(room.rows) || !room.rows.length) { out.push(`${at} needs rows.`); continue; }
+    const allowed = room.prep ? '. SRMD' : '. ';
+    const bad = [...new Set(room.rows.join(''))].filter((ch) => !allowed.includes(ch));
+    if (bad.length) out.push(`${at} uses ${bad.map((ch) => `"${ch}"`).join(', ')}. Rooms use "." for floor and a space for outside${room.prep ? ', and S, R, M and D in a prep room' : ''}.`);
+    const cells = shapeCells(room);
+    const hexes = cells.filter((c) => c.ch !== 'D');
+    if (hexes.length < 7) out.push(`${at} needs at least 7 hexes.`);
+    if (hexes.length && reachable(hexes.map((c) => c.at), hexes[0].at, () => true).size < hexes.length) out.push(`${at} is in more than one piece.`);
+    if (!room.prep) continue;
+    const n = (ch: string) => cells.filter((c) => c.ch === ch).length;
+    if (['S', 'R', 'M', 'D'].some((ch) => n(ch) !== 1)) { out.push(`${at} is a prep room, so it needs one each of S (start), R (reward), M (mender) and D (door).`); continue; }
+    const door = cells.find((c) => c.ch === 'D')!.at;
+    if (!hexes.some((c) => distance(c.at, door) === 1)) out.push(`${at} has its door away from the room. Put D beside it.`);
+    // Kris's rule: the free move reaches every part of the room.
+    const open = cells.filter((c) => c.ch !== 'R' && c.ch !== 'M').map((c) => c.at);
+    const steps = reachable(open, cells.find((c) => c.ch === 'S')!.at, () => true);
+    if (open.some((h) => (steps.get(key(h)) ?? Infinity) > freeMove)) out.push(`${at} has hexes (or a door) the free move (Move ${freeMove}) cannot reach from the start.`);
+  }
+
+  // Dungeons
+  unique('dungeons.json', d.dungeons.map((x) => x.id));
+  const rooms = new Map(d.rooms.map((r) => [r.id, r]));
+  const range = (r: Range | undefined, min: number) => r !== undefined && whole(r.min, min) && whole(r.max, min) && r.min <= r.max;
+  for (const dungeon of d.dungeons) {
+    const at = `Dungeon "${dungeon.id}"`;
+    if (!text(dungeon.name)) out.push(`${at} needs a name.`);
+    if (!Array.isArray(dungeon.floors) || !dungeon.floors.length) { out.push(`${at} needs at least one floor.`); continue; }
+    dungeon.floors.forEach((plan, i) => {
+      const fa = `${at} floor ${i + 1}`;
+      const last = i === dungeon.floors.length - 1;
+      const want = last ? 'extraction' : 'stairs';
+      if (!text(plan.name)) out.push(`${fa} needs a name.`);
+      if (plan.layout !== undefined) {
+        const count = found[plan.layout];
+        if (!count) { out.push(`${fa} uses an unknown floor file "${plan.layout}".`); return; }
+        if (!count.get(want)) out.push(`${fa} uses ${plan.layout}, which needs ${last ? 'an extraction point, as the last floor' : 'stairs to the next floor'}.`);
+        if (count.get(last ? 'stairs' : 'extraction')) out.push(`${fa} uses ${plan.layout}, which cannot have ${last ? 'stairs, as the last floor' : 'an extraction point, as it is not the last floor'}.`);
+        return;
+      }
+      if (plan.exit !== want) out.push(`${fa} needs the exit "${want}"${last ? ', as the last floor' : ''}.`);
+      if (!range(plan.rooms, 1)) out.push(`${fa} needs a room count: a whole min and max, 1 or more, with min no bigger than max.`);
+      for (const k of PLAN_AMOUNTS) if (plan[k] !== undefined && !range(plan[k], 0)) out.push(`${fa} needs ${k} as a whole min and max, 0 or more, with min no bigger than max.`);
+      if (plan.prepRoom !== undefined && !rooms.get(plan.prepRoom)?.prep) out.push(`${fa} has a prep room "${plan.prepRoom}" that is not a prep room shape.`);
+      for (const s of plan.shapes ?? []) if (!rooms.has(s) || rooms.get(s)!.prep) out.push(`${fa} uses an unknown room shape "${s}".`);
+      for (const [e, w] of Object.entries(plan.enemies ?? {})) {
+        if (!enemies.has(e)) out.push(`${fa} has an unknown enemy "${e}".`);
+        if (typeof w !== 'number' || w < 0) out.push(`${fa} needs a chance of 0 or more for "${e}".`);
+      }
+      if ((plan.budget?.max ?? 0) > 0 && !Object.values(plan.enemies ?? {}).some((w) => w > 0)) out.push(`${fa} has an enemy budget but no enemies.`);
+      // The rooms must fit together. A few tries is enough to catch shapes or counts that never fit.
+      if (out.length) return;
+      for (const seed of [1, 2, 3]) {
+        try { generateFloor(plan, d.rooms, d.enemies, seed); } catch (e) { out.push(`${fa} could not be generated: ${(e as Error).message}`); break; }
+      }
+    });
+  }
+}
+
+/** Walking distance from `from` to every hex of `hexes` it can reach, by key. */
+function reachable(hexes: Hex[], from: Hex, ok: (h: Hex) => boolean): Map<string, number> {
+  const inside = new Set(hexes.map(key));
+  const out = new Map([[key(from), 0]]);
+  const queue = [from];
+  while (queue.length) {
+    const h = queue.shift()!;
+    for (const n of neighbors(h)) {
+      if (!inside.has(key(n)) || out.has(key(n)) || !ok(n)) continue;
+      out.set(key(n), out.get(key(h))! + 1);
+      queue.push(n);
+    }
+  }
+  return out;
 }

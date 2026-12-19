@@ -1,5 +1,6 @@
 {
   "trapDamage": 3,
+  "hazardDamage": 1,
   "difficultCost": 2,
   "xpPerKill": 2,
   "failedRunXpShare": 0.5,

@@ -1,7 +1,7 @@
 # Next time
 
 Where we stopped on 18 December 2026. To start the game, run `npm run dev` and open
-http://localhost:5173. All 191 tests pass. Nothing from 18 December is committed yet.
+http://localhost:5173. All 205 tests pass. Nothing from 18 December is committed yet.
 
 ## Done on 18 December
 
@@ -18,8 +18,22 @@ http://localhost:5173. All 191 tests pass. Nothing from 18 December is committed
 - **Data editor, first version:** http://localhost:5173/editor while `npm run dev` runs.
   Only in the dev server, never in the build. All its files are in `editor/`. See "Data editor" in DESIGN.md. All data
   files were saved through it once, so they are now in its layout (data unchanged).
-- **Data checks** in `src/engine/checks.ts`, run by the tests and the editor. Floors load
-  from every floor<number>.json, in number order.
+- **Data checks** in `src/engine/checks.ts`, run by the tests and the editor.
+- **Random floors, first version:** floors are generated from room shapes
+  (`rooms.json`) by each floor's plan in `dungeons.json`, with hazardous terrain added.
+  See "Random floors" in DESIGN.md, under Decided and Current state.
+
+## Try random floors
+
+- In a run, "Show rooms" (top bar) draws the whole floor and gives its floor seed.
+  Add `?seed=123` to the address to replay a run, floors included.
+- In the editor, open Dungeons and use the preview under the form: pick a floor, then
+  "New seed" or → to flip through layouts. Room shapes are drawn as hexes in Room shapes.
+- Nobody has looked at these in a browser yet: the button, the coals for hazards, and
+  the preview were only checked by the tests.
+- Worth a look: whether rotated halls (they turn into diagonal strips) feel right, and
+  whether 1 to 3 enemies a room is too few in the great hall. The exit bot extracts
+  in 79% of runs, tuned to your 80%.
 
 ## Try the editor
 
@@ -46,6 +60,8 @@ the kinds), break something on purpose to see the problems list, and add a floor
    class cards never, and a deckbox can't be swapped. Rules to add?
 2. **A sleeved card with nowhere to go** (starting deckbox and stash both full). For
    now it is lost. Still needs your rule.
-3. **Saving during a run** is parked. It ties in with the save interface above.
-4. **Area attacks** for enemies: proposed in DESIGN.md, not built.
-5. **Real level 2 and 3 class cards.** The four in the game are placeholders.
+3. **How long a dungeon should take at most,** and whether longer dungeons need better
+   prep room rewards (open question 12 in DESIGN.md).
+4. **Saving during a run** is parked. It ties in with the save interface above.
+5. **Area attacks** for enemies: proposed in DESIGN.md, not built.
+6. **Real level 2 and 3 class cards.** The four in the game are placeholders.

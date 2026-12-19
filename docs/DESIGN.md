@@ -1,7 +1,7 @@
 # Game design
 
 - **Decided**: came from Kris.
-- **Current state**: what is built, as of 17 December 2026.
+- **Current state**: what is built, as of 18 December 2026.
 - **Open questions**: waiting on Kris.
 - **Proposed**: suggestions that still need Kris's approval.
 - **Next steps**: what to build, in order.
@@ -34,6 +34,34 @@ deck, give items or money, or let the player spend money.
   better loot to make up for it.
 - The end of the easiest dungeon must be reachable with gear no better than rare
   (blue).
+
+### Random floors (18 December 2026)
+- Floors are generated at random, so no two runs feel the same. Later, each dungeon
+  will set its own art, loot and enemy types on top of the same structure.
+- The starting point is the random dungeons of Gloomhaven and Frosthaven: rooms made
+  from a set of map tile shapes, put together at random, then filled with enemies
+  and terrain. The game can go further than a physical board game.
+- Room shapes are our own, in the spirit of their tile shapes (the letters; the
+  numbers are only cosmetic). Some rooms are rounder, hexagonal or triangular, to
+  feel like small round chambers rather than a corridor or a long hall.
+- Rooms join in a line for now: room, door, room. Later a room may have several
+  doors, for the player to choose between.
+- Fixed floor layouts stay possible, and may later be mixed into generation. Hand-made
+  encounters too. Both wait: random floors come first.
+- What is random: the room shapes, which enemies and how many, and where traps,
+  hazardous terrain, difficult terrain, obstacles and chests go.
+- The number of rooms is set per floor, as a minimum and a maximum, and can be edited.
+- Enemies start at least 2 hexes from the door the hero comes in by (not 3), so the
+  player can open a door and attack in the same turn.
+- For now: floor 1 has 3 rooms; floor 2 has the prep room and 1 more room.
+- Keep it fairly easy for now, while the base game is built: about 80% of exit bot runs
+  extract (Kris, 18 December 2026). Easier leaves too little to play against. Later it
+  should be hard to get far.
+- The prep room keeps a fixed shape, small enough that the free move (Move 4) reaches
+  every part of it.
+- Hazardous terrain is added (Gloomhaven's rule: it hurts every time it is entered).
+- A "Show rooms" button in a run draws every room of the floor at once, to test the
+  randomness and feel. The data editor previews generated floors from a seed.
 
 ### Prep rooms
 - The prep room is where the player is rewarded for completing the last floor. There
@@ -350,9 +378,13 @@ The plan for where each kind of data lives. Update it as the game is built.
 - It must never be served publicly when the game is deployed.
 
 ### Board in 3D (17 December 2026)
-- The board is 3D: a tabletop with hex tiles and miniatures, seen from a fixed angled
+- The board is 3D: a tabletop with hex tiles and miniatures, seen from an angled
   camera. Part of the appeal is seeing the characters, so they should look good up
   close.
+- The scroll wheel zooms, and the camera can be turned (Kris, 18 December 2026). Several
+  long rooms in a row, especially along a diagonal, made everything tiny when framed
+  whole. Dragging with the left button moves the map, and holding the right button
+  and moving the mouse turns it.
 - Only the rarest gear changes how the hero's miniature looks, for now. Each item
   changes the part of the model it is worn on. A color change is the placeholder.
 - Every character and model must be an original design. Check each new design
@@ -366,6 +398,10 @@ The plan for where each kind of data lives. Update it as the game is built.
   and a shocked face for Exposed (temporary; Kris will choose another icon).
 - Hovering over an enemy shows its stats in a tooltip.
 - The hand is sorted by initiative, lowest on the left.
+- The setting "Show tutorial tool tips" (on by default) turns off hints a veteran
+  player does not need, to cut clutter (Kris, 18 December 2026). For now it covers only
+  the enemy tooltip's note "Base numbers: this round's action is revealed once you play
+  a card." New hints of that kind go behind it.
 
 ### Targets and ranges (17 December 2026)
 - Attacks are confirmed before they happen, in case the player misjudged the range.
@@ -468,8 +504,9 @@ a gray capsule.
 ([editor/](../editor/), kept apart from the game in its own top-level folder). Each file has a form built from its data, so new fields work
 without changing the editor. Fields that name something in another file (a card, a loot pool,
 a rarity) are dropdowns, and each group suggests the fields it can have. It can add, copy,
-delete and reorder entries, rename loot pools, add and delete floors (with a hex preview of the
-map), and edit any entry as raw JSON. Every change is checked at once
+delete and reorder entries, rename loot pools, add and delete fixed floors (with a hex preview of the
+map), draw room shapes (with the same preview), preview a generated floor of any dungeon from a seed
+(unsaved changes included), and edit any entry as raw JSON. Every change is checked at once
 ([checks.ts](../src/engine/checks.ts), the same checks the tests run), each problem links to
 what it is about, and Save (or Ctrl+S) writes nothing while there are problems. Saving writes
 all changed files together, in the hand-written layout ([format.ts](../editor/format.ts)).
@@ -483,8 +520,23 @@ How it stays private:
 Everything the editor needs is in editor/, its tests in tests/editor/. The game never imports
 from it. The one part they share is checks.ts in the engine, since the game's own tests run
 the same checks.
-Floors are now loaded from every `floor<number>.json` in `src/data`, in number order, so a
-floor added in the editor is played without changing code.
+
+**Random floors (first version):** the game plays the first dungeon in
+[dungeons.json](../src/data/dungeons.json). Each of its floors says how it is generated:
+the number of rooms, the exit, a prep room if any, the room shapes it may use, the enemy
+types and their chances, and per room an enemy budget and amounts of obstacles, difficult
+terrain, traps, hazards and chests. A floor can name a fixed floor file (`"layout": "floor1"`)
+instead. A second dungeon, "The Old Gatehouse (fixed floors)", plays floor1.json and
+floor2.json that way, and the tests that need to know where things are use it.
+The room shapes are in [rooms.json](../src/data/rooms.json): small round chamber, round
+chamber, three-sided chamber, three-sided hall, corridor, hall, long hall, great hall, bend,
+and the prep room. [generate.ts](../src/engine/generate.ts) builds the floor and hands the
+game the same rows and legend as a fixed floor file, so the game loads both the same way.
+Each floor's seed comes from the run's seed, so `?seed=` replays a whole run, floors
+included. "Show rooms" (a debug button in the top bar) draws every room and the enemies in
+them, and gives the floor seed and room shapes. Only the drawing changes.
+Hazardous terrain is drawn as glowing coals. It deals 1 damage (`hazardDamage` in
+rules.json) each time it is entered, and stays. Enemies avoid it as they avoid traps.
 
 **Where the code is (18 December 2026):** the rules engine
 ([src/engine/](../src/engine/)) is split by part of the game, following the usual
@@ -500,6 +552,7 @@ for each part are beside it:
 - inventory.ts: coins, loot containers, moving items and sleeves during a run
 - rewards.ts: prep room rewards (chest, shop, shrine, mender), where new kinds go
 - shared.ts: the log, failing the run, and the check that an action is allowed
+- generate.ts: generated floors, from room shapes and a floor's plan
 - checks.ts: the checks on the data files, used by the tests and the data editor
 
 Tests mirror the code: the tests for a file are in a file of the same name ending in
@@ -580,7 +633,20 @@ Kris has not ruled on these, so they can change.
   right arm and blade, the second hand the left arm, the amulet a gem on the chest.
   A two-handed item covers both arms. Rings have no part yet.
 - The camera looks down at 56 degrees from the south and frames every revealed hex,
-  as the 2D board did. It cannot be turned or zoomed.
+  as the 2D board did.
+- The scroll wheel zooms toward the pointer, from 6 units above the table out to 1.6
+  times the framed view. The middle button moves the view too.
+- A left click on a hex happens when the button is let go, and only if the pointer moved
+  6 pixels or less. Further than that, it is a drag and clicks nothing. Cards, items and
+  buttons are outside the board, so dragging never affects them.
+- Right-drag turns the view around the middle of the screen: a full turn for about 1050
+  pixels of mouse movement (turned down from 630 at Kris's request). Q and E turn it a sixth of a turn, so the hexes line up the
+  same way after it. They keep the spot in the middle of the screen once the view is
+  zoomed or moved, and otherwise frame the whole floor again from the new side.
+- Opening a door shows every revealed room whole again, keeping the turn.
+- "Reset view" (bottom right of the board, shown once the view is changed) frames
+  everything again, facing north. The line "Drag to move · Scroll to zoom · Right-drag
+  (or Q and E) to turn" (bottom left) is a tutorial tool tip.
 - Enemies turn to face the hero. The hero faces the way it last moved or attacked.
 - Loot sacks and supply chests are drawn large, with a faint gold ring, in the middle of their
   hex. They move to the edge of the hex while a miniature stands there, so it does
@@ -589,10 +655,46 @@ Kris has not ruled on these, so they can change.
   [MODELDESIGN.md](MODELDESIGN.md).
 
 ### Floors
-| Floor | Layout | Enemies | Exit |
+Generated (dungeons.json, "The Sunken Reaches"):
+
+| Floor | Rooms | Enemies per room | Exit |
 |---|---|---|---|
-| 1 | Three rooms | 6 | Stairs to floor 2 |
-| 2 | Prep room, then one room | 3 | Extraction |
+| 1 | 3 | 1 to 3 | Stairs to floor 2 |
+| 2 | Prep room, then 1 | 2 or 3 | Extraction |
+
+The fixed floors (floor1.json and floor2.json) are the same layout as before: three rooms
+with 6 enemies, then the prep room and one room with 3.
+
+### Choices made while building random floors
+Kris has not ruled on these, so they can change.
+- Rooms always keep a wall between them, so the door is the only way through. The door is
+  in line with a hex on each side, so it stands straight in its wall.
+- A room's door out is placed at least 60% as far from where the hero came in as the
+  farthest spot possible, so every room is crossed.
+- Rooms are turned and flipped at random. The same shape never comes twice in a row,
+  when there is a choice. The prep room is never turned.
+- The start is in the quarter of the first room farthest from its door, and the exit in
+  the quarter of the last room farthest from the door in.
+- Each room's contents are placed one at a time: obstacles, difficult terrain (patches of
+  1 to 3), hazards (patches of 1 or 2), traps, chests, then enemies. Anything that breaks
+  a rule is taken back:
+  - Nothing goes beside a door, the start or the exit.
+  - Obstacles never cut a room in two.
+  - There is always a way through each room that avoids traps and hazards.
+  - Enemies start at least 2 hexes from where the hero comes in, when the room is big
+    enough (Kris's rule, see Decided), and never on a chest, trap or hazard.
+- Enemies are picked by their chances until the room's budget is spent. Each type has a
+  `cost` in enemies.json. Both are 1 for now.
+- Amounts are per room, the same for a small room as a large one.
+- Hazardous terrain: 1 damage each time it is entered, not when jumped over. Shields do
+  not reduce it, and an enemy killed by it gives no experience, as with traps.
+- Floor 1 has 1 to 3 enemies a room and floor 2 has 2 or 3, which brings the exit bot to
+  79%, close to Kris's 80%. 1 or 2 on floor 1 gave 95%.
+- The prep room is the one from floor2.json, with its door moved level with the start. The
+  shape's rows now start one row higher, which put the old door 5 moves away. The data
+  checks caught it: they check that the free move reaches every hex and the door.
+- The data checks also try three seeds of every generated floor, so a plan that can never
+  be built shows up in the editor at once.
 
 ### Choices made while building
 Kris has not ruled on these, so they can change.
@@ -789,9 +891,10 @@ at a time, keep out of enemy reach, hold back after opening a door, and head for
 exit instead of clearing every room. It looks at the enemy actions revealed each
 round, but never at hidden rooms or upcoming modifier draws.
 
-It extracts in 86% of runs (25% before these tips). 11% run out of cards and 3% are
-killed. It reaches floor 2 with about 6 health and 4 to 5 cards left, and a run lasts
-about 14 rounds. It takes loot from sacks but never equips it, so the drop from 89%
+On generated floors (18 December 2026) it extracts in 79% of runs, 17% run out of
+cards and 4% are killed. It reaches floor 2 with about 7 health and 4 to 5 cards left,
+and a run lasts about 15 rounds. On the fixed floors it extracted in 86% (25% before these tips), with 11%
+running out of cards and 3% killed, reaching floor 2 with about 6 health and 4 to 5 cards. It takes loot from sacks but never equips it, so the drop from 89%
 came from chests no longer giving an item automatically.
 Kris wants it quick and easy for now, to keep testing fast.
 
@@ -818,6 +921,10 @@ bot equips or drops for better finds.
 With a table per slot (17 December 2026, 200 runs): 65% extracted, 34% ran out of
 cards, about 135 coins' worth carried. Of the items held: 958 common, 529 uncommon,
 286 rare, 30 epic, 6 legendary. (Within normal variation of the run before.)
+On generated floors, tuned to about 80% for the exit bot (18 December 2026, 200 runs):
+56% extracted, 43% ran out of cards, 2% killed, about 114 coins' worth carried (132 when
+it extracted), 20 of it coins. Of the items held: 830 common, 511 uncommon, 231 rare,
+25 epic, 10 legendary.
 The bot never fills a hand while the other holds a two-handed item. Two warmauls in
 one chest had it swapping them forever.
 
@@ -840,6 +947,9 @@ one chest had it swapping them forever.
 10. How many floors per dungeon, and how many rooms per floor? (See "Proposed".)
 11. What are the real level 2 and level 3 class cards? The four in the game are
     placeholders (see "Choices made while building levels").
+12. How long should a dungeon take at most? A player can stop early, as in any
+    extraction game, but there should be a cap. Longer dungeons may need better prep
+    room rewards.
 
 ## Proposed
 - Area attacks (hex shapes, as in Gloomhaven and Frosthaven). The hover would shade
@@ -855,6 +965,8 @@ one chest had it swapping them forever.
   easy, not every prep room needs a reward, and mender prices already rise.
 - Dungeon tiers set by data: each dungeon names its floors, enemy strength and loot
   pools. The pools' rarity improvement already gives harder dungeons better loot.
+- Scale a room's enemy budget and amounts by its size, so a great hall is not as empty as a
+  small chamber with the same numbers.
 - Check the "rare gear is enough" rule with the bot: let it play the easiest dungeon
   with gear capped at rare, and aim for a set extraction rate.
 - The easiest dungeon should still be worth playing for experienced players, since it
@@ -862,19 +974,23 @@ one chest had it swapping them forever.
 
 ## Next steps
 
-### 1. Test loot
+### 1. Test random floors
+Kris plays generated floors, looks at many with "Show rooms" and the editor's preview, and
+adjusts the room shapes and each floor's amounts.
+
+### 2. Test loot
 Kris plays it and adjusts the pools, rarities and prices.
 
-### 2. Test items
+### 3. Test items
 Kris plays with the new items, belts, consumables and the Sell window, and tunes
 values and abilities.
 
-### 3. Look of the game
+### 4. Look of the game
 Kris plays on the 3D board. Then choose an art style (for example low-poly, or a
 painted-miniature look) and an original look for the setting and the hero, before
 real models replace the placeholders.
 
-### 4. Levels and outpost
+### 5. Levels and outpost
 - Levels 1 to 3, with a choice of class cards at each new level. Done: the tiered
   deckbox, unlocking, and swapping at the stash. Still to come: experience leading
   to levels, the choice made on levelling up, and the real level 2 and 3 cards.

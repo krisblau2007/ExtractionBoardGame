@@ -5,9 +5,10 @@
 
 import { tileAt } from './board';
 import { defend, pickModifier } from './combat';
-import { CARDS, ENEMIES, FLOORS, FREE_MOVE, HERO, MODIFIERS, RULES } from './data';
+import { CARDS, DEFAULT_DUNGEON, DUNGEONS, ENEMIES, FLOOR_FILES, FREE_MOVE, HERO, MODIFIERS, ROOMS, RULES, type Floor } from './data';
 import { endUnitTurn } from './effects';
 import { drawEnemyActions, enemiesAct, enemyStats } from './enemies';
+import { floorSeed, generateFloor } from './generate';
 import { heroAttack, heroMove, reveal, stopMoving } from './hero';
 import { fromOffset, key } from './hex';
 import { addContainer, clearEmpty, moveItem, openLoot, quickMove, removeContainer, rerollLoot, sleeveCard, takeAll, unsleeveCard } from './inventory';
@@ -21,12 +22,16 @@ import type { Action, GameState, TileKind, Turn } from './types';
 
 // ---- Starting a run and entering floors -------------------------------------
 
-/** `kit` is what the hero carries, from `packForRun`. The cards in its deckbox become the starting hand. */
-export function newRun(seed: number, kit: Profile = packForRun(newProfile())): GameState {
+/**
+ * `kit` is what the hero carries, from `packForRun`. The cards in its deckbox become the starting hand. `dungeon` is
+ * an id in dungeons.json.
+ */
+export function newRun(seed: number, kit: Profile = packForRun(newProfile()), dungeon = DEFAULT_DUNGEON): GameState {
+  if (!DUNGEONS[dungeon]) throw new Error(`There is no dungeon "${dungeon}".`);
   const inv: Profile = { ...structuredClone(kit), run: true, grids: {} };
   const hp = HERO.hp + gearBonus(inv, 'maxHp');
   const s: GameState = {
-    seed, rng: seed | 0, round: 1, floor: 0, prep: false, phase: 'choose',
+    seed, rng: seed | 0, round: 1, dungeon, floor: 0, floorName: '', floorSeed: null, floorRooms: [], prep: false, phase: 'choose',
     tiles: {}, hidden: [], enemies: [],
     hero: { id: 'hero', type: 'hero', at: { q: 0, r: 0 }, hp, maxHp: hp, effects: [] },
     xp: 0, objects: {}, inv, containers: {}, menderSales: 0,
@@ -47,10 +52,25 @@ export function newRun(seed: number, kit: Profile = packForRun(newProfile())): G
   return s;
 }
 
+/** The map of a dungeon's floor: its fixed floor file, or one generated from the run's seed. */
+function floorMap(s: GameState, index: number): Floor {
+  const plan = DUNGEONS[s.dungeon].floors[index];
+  if (plan.layout) {
+    s.floorSeed = null;
+    s.floorRooms = [];
+    return FLOOR_FILES[plan.layout];
+  }
+  s.floorSeed = floorSeed(s.seed, index);
+  const made = generateFloor(plan, ROOMS, Object.values(ENEMIES), s.floorSeed);
+  s.floorRooms = made.rooms;
+  return made.floor;
+}
+
 /** Replaces the map and its enemies. Health, cards and coins carry over. */
 function enterFloor(s: GameState, index: number) {
-  const floor = FLOORS[index];
+  const floor = floorMap(s, index);
   s.floor = index;
+  s.floorName = DUNGEONS[s.dungeon].floors[index].name || floor.name;
   s.prep = !!floor.prepRoom;
   s.objects = {};
   for (const id of Object.keys(s.containers)) removeContainer(s, id);
@@ -62,7 +82,7 @@ function enterFloor(s: GameState, index: number) {
     if (!what) throw new Error(`Unknown map symbol "${ch}" at row ${r}, column ${c} of ${floor.name}`);
     if (what === 'wall') return;
     const at = fromOffset(c, r);
-    const kinds: string[] = ['obstacle', 'difficult', 'trap', 'door', 'stairs', 'extraction'];
+    const kinds: string[] = ['obstacle', 'difficult', 'trap', 'hazard', 'door', 'stairs', 'extraction'];
     s.tiles[key(at)] = { kind: (kinds.includes(what) ? what : 'floor') as TileKind, revealed: false };
     if (what === 'door') s.tiles[key(at)].open = false;
     if (what === 'start') s.hero.at = at;
@@ -75,7 +95,7 @@ function enterFloor(s: GameState, index: number) {
     if (type) s.hidden.push({ id: `${index}-${what}-${s.hidden.length + 1}`, type: what, at, hp: type.hp, maxHp: type.hp, effects: [] });
   }));
   reveal(s, s.hero.at);
-  say(s, `You enter floor ${index + 1}: ${floor.name}.`);
+  say(s, `You enter floor ${index + 1}: ${s.floorName}.`);
   if (s.prep) say(s, 'You are safe in the prep room.');
 }
 

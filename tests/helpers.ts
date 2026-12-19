@@ -1,7 +1,7 @@
 /** Shared setup for the engine tests. */
 
 import type { DataSet } from '../src/engine/checks';
-import { CARDS, ENEMIES, FLOOR_FILES, FREE_MOVE, HERO, REWARDS, RULES } from '../src/engine/data';
+import { CARDS, DUNGEONS, ENEMIES, FLOOR_FILES, FREE_MOVE, HERO, REWARDS, ROOMS, RULES } from '../src/engine/data';
 import { apply, newRun } from '../src/engine/game';
 import { type Hex, key, neighbors, parseKey } from '../src/engine/hex';
 import { LOOT, type LootPool, type LootSlot } from '../src/engine/loot';
@@ -9,6 +9,9 @@ import { create, DEBUG, GEAR, type Slot } from '../src/engine/stash';
 import type { Action, GameState, ObjectKind, Unit } from '../src/engine/types';
 
 // ---- A board to test on -----------------------------------------------------
+
+/** A run on the fixed floors (floor1.json and floor2.json), for tests that need to know where things are. */
+export const fixedRun = (seed = 1) => newRun(seed, undefined, 'old-gatehouse');
 
 /** An open, empty 11-by-11 board with the hero in the middle. */
 export function arena(edit: (s: GameState) => void = () => {}): GameState {
@@ -89,5 +92,5 @@ export function restorePools() {
 /** A copy of every data file as the game loaded it, to run the data checks on or to break on purpose. */
 export const currentData = (): DataSet => structuredClone({
   cards: Object.values(CARDS), gear: Object.values(GEAR), enemies: Object.values(ENEMIES), lootpools: LOOT,
-  hero: HERO, rules: RULES as unknown as DataSet['rules'], rewards: REWARDS, debug: DEBUG, floors: FLOOR_FILES,
+  hero: HERO, rules: RULES as unknown as DataSet['rules'], rewards: REWARDS, debug: DEBUG, floors: FLOOR_FILES, rooms: ROOMS, dungeons: Object.values(DUNGEONS),
 });

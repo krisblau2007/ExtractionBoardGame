@@ -35,6 +35,8 @@ export const MAT = {
   rubble: groundMat(COLORS.rubble),
   trap: groundMat(COLORS.trap, { metalness: 0.4, roughness: 0.5 }),
   trapPlate: groundMat(COLORS.trapPlate),
+  scorch: groundMat(COLORS.scorch),
+  ember: groundMat(COLORS.ember, { emissive: COLORS.ember, emissiveIntensity: 0.9, roughness: 0.6 }),
   door: groundMat(COLORS.door),
   doorDark: groundMat(COLORS.doorDark),
   iron: groundMat(COLORS.iron, { metalness: 0.5, roughness: 0.5 }),
